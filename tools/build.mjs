@@ -26,6 +26,7 @@ export function plan(args) {
   if (has('--probe') && has('--stock')) throw new Error('--probe builds the sets, so it cannot be --stock');
   if (has('--probe') && at >= 0 && variant !== 'simd') throw new Error('--probe builds only the simd engine');
   if (has('--probe') && has('--check')) throw new Error('--probe builds are never pinned, so there is nothing to check');
+  if (has('--tests') && has('--stock')) throw new Error('--tests runs the tests of the sets, so it cannot be --stock');
   return {
     target,
     stock: has('--stock'),
@@ -50,6 +51,16 @@ export function checkPins(dir, pins) {
   if (wrong.length) throw new Error(wrong.join('\n'));
 }
 
+// The C++ tests of every exact set with a folder for the target, as paths under sets/.
+export function setTests(target, sets = listSets(), setsDir = join(ROOT, 'sets')) {
+  return sets
+    .filter((s) => s.tier === 'exact' && s.targets.includes(target))
+    .flatMap((s) => {
+      const { tests = [] } = JSON.parse(readFileSync(join(setsDir, s.name, target, 'files.json'), 'utf8'));
+      return tests.map((file) => `${s.name}/${target}/${file}`);
+    });
+}
+
 function docker() {
   const env = { ...process.env, MSYS_NO_PATHCONV: '1' };
   if (!spawnSync('docker', ['--version']).error) return { file: 'docker', env };
@@ -58,7 +69,7 @@ function docker() {
   return { file: DOCKER, env: { ...env, [path]: `${dirname(DOCKER)}${delimiter}${env[path]}` } };
 }
 
-function build(p, target, kind) {
+function build(p, target, kind, tests) {
   const { file, env } = docker();
   const run = (args) => execFileSync(file, args, { stdio: 'inherit', env });
   const image = `${IMAGE}:${p.target}`;
@@ -67,7 +78,8 @@ function build(p, target, kind) {
   const args = Object.entries(target.build).flatMap(([k, v]) => ['--build-arg', `${k.toUpperCase()}=${v}`]);
   run(['build', '-t', image, ...args, join(ROOT, 'build')]);
   run([
-    'run', '--rm', '-v', `${VOLUME}:/ort`, '-v', `${ROOT}:/repo:ro`, '-v', `${dist}:/out`, image,
+    'run', '--rm', '-e', `TESTS=${tests.join(' ')}`,
+    '-v', `${VOLUME}:/ort`, '-v', `${ROOT}:/repo:ro`, '-v', `${dist}:/out`, image,
     'bash', '/repo/build/inner.sh', p.target, FLAVOUR, kind, p.clean ? 'clean' : 'keep', ...p.variants,
   ]);
   return kind === 'stock' ? join(dist, 'stock') : dist;
@@ -78,12 +90,9 @@ export function main(argv) {
     const p = plan(argv);
     const target = loadTarget(p.target);
     const kind = p.probe ? 'probe' : p.stock ? 'stock' : 'engine';
-    if (p.tests) {
-      const sets = listSets().filter((s) => s.tier === 'exact' && s.targets.includes(p.target));
-      if (sets.length) throw new Error(`--tests cannot run the C++ tests of ${sets.map((s) => s.name).join(', ')} yet`);
-      console.log(`no sets for ${p.target}`);
-    }
-    const out = build(p, target, kind);
+    const tests = p.tests ? setTests(p.target) : [];
+    if (p.tests && !tests.length) console.log(`no set tests for ${p.target}`);
+    const out = build(p, target, kind, tests);
     if (kind === 'probe') return 0;
     const folders = p.variants.map((v) => `${FLAVOUR}-${v}`);
     const pinsFile = join(ROOT, 'pins', `${p.target}.json`);
