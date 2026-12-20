@@ -1,0 +1,5 @@
+{
+  "patches": ["matmul-nbits-q4.patch"],
+  "add": { "q4_math.h": "onnxruntime/contrib_ops/cpu/quantization/q4_math.h" },
+  "tests": ["q4_test.cc"]
+}
