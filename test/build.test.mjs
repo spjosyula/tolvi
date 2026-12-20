@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkPins, plan } from '../tools/build.mjs';
+import { checkPins, plan, setTests } from '../tools/build.mjs';
 
 const version = readdirSync(new URL('../targets/', import.meta.url))[0].slice(0, -'.json'.length);
 const sha = (text) => createHash('sha256').update(text).digest('hex');
@@ -60,4 +60,31 @@ test('a bad call is refused with the usage line', () => {
 
 test('--probe with --stock is refused', () => {
   assert.throws(() => plan([version, '--probe', '--stock']), /--probe.*--stock/);
+});
+
+test('--tests with --stock is refused', () => {
+  assert.throws(() => plan([version, '--tests', '--stock']), /--tests.*--stock/);
+});
+
+test('--tests runs the tests of every exact set with a folder for the target, and no others', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sets-'));
+  const folder = (name, target, files) => {
+    mkdirSync(join(dir, name, target), { recursive: true });
+    writeFileSync(join(dir, name, target, 'files.json'), JSON.stringify(files));
+  };
+  folder('a', version, { patches: [], add: {}, tests: ['a_test.cc', 'b_test.cc'] });
+  folder('b', version, { patches: [], add: {} });
+  folder('c', version, { patches: [], add: {}, tests: ['c_test.cc'] });
+  folder('d', '0.0.0', { patches: [], add: {}, tests: ['d_test.cc'] });
+  const sets = [
+    { name: 'a', tier: 'exact', targets: [version] },
+    { name: 'b', tier: 'exact', targets: [version] },
+    { name: 'c', tier: 'fast', targets: [version] },
+    { name: 'd', tier: 'exact', targets: ['0.0.0'] },
+  ];
+  assert.deepEqual(setTests(version, sets, dir), [`a/${version}/a_test.cc`, `a/${version}/b_test.cc`]);
+});
+
+test('every test a set lists is in its folder', () => {
+  for (const t of setTests(version)) assert.ok(existsSync(new URL(`../sets/${t}`, import.meta.url)), t);
 });
