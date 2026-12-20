@@ -1,0 +1,18 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { loadTarget } from '../tools/target.mjs';
+
+test('1.31.1 target is complete', () => {
+  const t = loadTarget('1.31.1');
+  assert.equal(t.ort.tag, 'v1.31.1');
+  assert.equal(t.ort.commit, '6af1a932e2286d5c58166085d24c68783033edee');
+  assert.equal(t.emsdk, '4.0.23');
+  assert.equal(t.npm['onnxruntime-web'], '1.31.1');
+  assert.equal(t.flavours.wasm.built, true);
+  assert.deepEqual(t.flavours.wasm.files, { mjs: 'ort-wasm-simd-threaded.mjs', wasm: 'ort-wasm-simd-threaded.wasm' });
+  assert.deepEqual(t.flavours.wasm.relaxedFiles, { mjs: 'ort-wasm-relaxedsimd-threaded.mjs', wasm: 'ort-wasm-relaxedsimd-threaded.wasm' });
+});
+
+test('an unknown target names the ones that exist', () => {
+  assert.throws(() => loadTarget('9.9.9'), /9\.9\.9.*1\.31\.1/s);
+});

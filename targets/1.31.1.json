@@ -1,0 +1,30 @@
+{
+  "version": "1.31.1",
+  "ort": { "tag": "v1.31.1", "commit": "6af1a932e2286d5c58166085d24c68783033edee" },
+  "emsdk": "4.0.23",
+  "npm": { "onnxruntime-web": "1.31.1" },
+  "flavours": {
+    "wasm": {
+      "built": true,
+      "flags": [
+        "--config", "Release", "--skip_submodule_sync", "--build_wasm", "--enable_wasm_simd", "--enable_wasm_threads",
+        "--target", "onnxruntime_webassembly", "--skip_tests", "--disable_rtti",
+        "--enable_wasm_api_exception_catching", "--wasm_run_tests_in_browser"
+      ],
+      "files": { "mjs": "ort-wasm-simd-threaded.mjs", "wasm": "ort-wasm-simd-threaded.wasm" },
+      "relaxedFiles": { "mjs": "ort-wasm-relaxedsimd-threaded.mjs", "wasm": "ort-wasm-relaxedsimd-threaded.wasm" }
+    },
+    "webgpu": {
+      "built": false,
+      "flags": [
+        "--config", "Release", "--skip_submodule_sync", "--build_wasm", "--enable_wasm_simd", "--enable_wasm_threads",
+        "--target", "onnxruntime_webassembly", "--skip_tests", "--disable_rtti",
+        "--use_webgpu", "--use_webnn", "--enable_wasm_api_exception_catching",
+        "--disable_ml_ops", "--disable_generation_ops", "--disable_types", "string", "float4", "float8", "optional", "sparsetensor",
+        "--include_ops_by_config", "onnxruntime/wasm/reduced_types.config", "--enable_reduced_operator_type_support"
+      ],
+      "files": { "mjs": "ort-wasm-simd-threaded.asyncify.mjs", "wasm": "ort-wasm-simd-threaded.asyncify.wasm" },
+      "relaxedFiles": { "mjs": "ort-wasm-relaxedsimd-threaded.asyncify.mjs", "wasm": "ort-wasm-relaxedsimd-threaded.asyncify.wasm" }
+    }
+  }
+}
