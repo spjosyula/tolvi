@@ -1,0 +1,54 @@
+diff --git a/onnxruntime/contrib_ops/cpu/quantization/matmul_nbits.cc b/onnxruntime/contrib_ops/cpu/quantization/matmul_nbits.cc
+index 110acc1..9c69dd1 100644
+--- a/onnxruntime/contrib_ops/cpu/quantization/matmul_nbits.cc
++++ b/onnxruntime/contrib_ops/cpu/quantization/matmul_nbits.cc
+@@ -21,6 +21,9 @@
+ #include "contrib_ops/cpu/quantization/matmul_nbits_helper.h"
+ #include "core/platform/threadpool.h"
+ #include "core/util/thread_utils.h"
++#if defined(__EMSCRIPTEN__)
++#include "contrib_ops/cpu/quantization/q4_math.h"
++#endif
+ 
+ namespace onnxruntime {
+ namespace contrib {
+@@ -1213,9 +1216,39 @@ Status MatMulNBits<float>::ComputeBUnpacked(const Tensor* a,
+   auto* y_data = y->MutableData<float>();
+ 
+   const size_t batch_count = helper.OutputOffsets().size();
+   const size_t M = static_cast<size_t>(helper.M());
+   const size_t N = static_cast<size_t>(helper.N());
+   const size_t K = static_cast<size_t>(helper.K());
+   const size_t lda = helper.Lda(false);
+   const size_t ldb = helper.Ldb(true);
++
++#if defined(__EMSCRIPTEN__)
++  // On WebAssembly there is no 4-bit GEMM, so the path below unpacks all of B into a K x N float buffer on every
++  // call and transposes it again inside the GEMM. For the shapes below, unpack each 16-column panel one K block at
++  // a time into a small tile instead, and run MLAS's arithmetic in MLAS's order on it, with MLAS's thread split and
++  // K blocks: the same bits (q4_math.h says how). Anything else takes the unchanged path.
++  if (batch_count == 1 && nbits_ == 4 && block_size_ == q4_math::kQBlock && column_wise_quant_ &&
++      zero_points == nullptr && reorder_idx == nullptr && lda == K && ldb == K && K == K_ && N == N_ && M >= 1 &&
++      M <= 16 && N > M && N % q4_math::kTile == 0 && K % q4_math::kQBlock == 0) {
++#if defined(KERNEL_PROBE)
++    ORT_THROW("q4 fast path");
++#endif
++    const float* a_rows = a_data + helper.LeftOffsets()[0];
++    float* y_rows = y_data + helper.OutputOffsets()[0];
++    const float* bias_data = bias == nullptr ? nullptr : bias->Data<float>();
++    const size_t threads = q4_math::ThreadsFor(M, N, K, static_cast<size_t>(
++                                                           concurrency::ThreadPool::DegreeOfParallelism(thread_pool)));
++    const size_t tile_floats = std::min(K, q4_math::kMaxStrideK) * q4_math::kTile;
++    auto tiles = IAllocator::MakeUniquePtr<float>(allocator, SafeInt<size_t>(threads) * tile_floats, true);
++    float* tile_base = tiles.get();
++    concurrency::ThreadPool::TrySimpleParallelFor(
++        thread_pool, static_cast<std::ptrdiff_t>(threads), [&](std::ptrdiff_t t) {
++          size_t n0, count_n;
++          q4_math::ColumnsOf(static_cast<size_t>(t), threads, N, &n0, &count_n);
++          q4_math::Range(a_rows, b_data, scales_data, bias_data, y_rows, M, N, K, n0, count_n,
++                         q4_math::StrideKFor(count_n, K), tile_base + static_cast<size_t>(t) * tile_floats);
++        });
++    return Status::OK();
++  }
++#endif
+ 

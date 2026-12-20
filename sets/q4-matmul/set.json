@@ -1,0 +1,19 @@
+{
+  "description": "4-bit MatMulNBits on WebAssembly: unpacks one 16-column tile of weights per K block instead of the whole matrix on every call, with the same float operations in the same order as the stock path",
+  "tier": "exact",
+  "mirrors": [
+    "onnxruntime/contrib_ops/cpu/quantization/matmul_nbits.cc",
+    "onnxruntime/core/providers/cpu/math/matmul_helper.h",
+    "onnxruntime/core/mlas/inc/mlas.h",
+    "onnxruntime/core/mlas/lib/mlasi.h",
+    "onnxruntime/core/mlas/lib/q4_dq.cpp",
+    "onnxruntime/core/mlas/lib/sgemm.cpp",
+    "onnxruntime/core/mlas/lib/wasm_simd/SgemmKernelWasmSimd.cpp",
+    "onnxruntime/core/mlas/lib/threading.cpp",
+    "onnxruntime/core/mlas/lib/platform.cpp",
+    "include/onnxruntime/core/platform/threadpool.h",
+    "onnxruntime/core/common/threadpool.cc",
+    "cmake/onnxruntime_mlas.cmake",
+    "cmake/adjust_global_compile_flags.cmake"
+  ]
+}
