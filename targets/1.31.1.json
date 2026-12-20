@@ -3,6 +3,13 @@
   "ort": { "tag": "v1.31.1", "commit": "6af1a932e2286d5c58166085d24c68783033edee" },
   "emsdk": "4.0.23",
   "npm": { "onnxruntime-web": "1.31.1" },
+  "build": {
+    "image": "ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18",
+    "node": "26.15.1",
+    "cmake": "3.31.10",
+    "ninja": "1.13.2",
+    "packaging": "26.4"
+  },
   "flavours": {
     "wasm": {
       "built": true,
@@ -12,6 +19,7 @@
         "--enable_wasm_api_exception_catching", "--wasm_run_tests_in_browser"
       ],
       "files": { "mjs": "ort-wasm-simd-threaded.mjs", "wasm": "ort-wasm-simd-threaded.wasm" },
+      "relaxedFlag": "--enable_wasm_relaxed_simd",
       "relaxedFiles": { "mjs": "ort-wasm-relaxedsimd-threaded.mjs", "wasm": "ort-wasm-relaxedsimd-threaded.wasm" }
     },
     "webgpu": {
@@ -24,6 +32,7 @@
         "--include_ops_by_config", "onnxruntime/wasm/reduced_types.config", "--enable_reduced_operator_type_support"
       ],
       "files": { "mjs": "ort-wasm-simd-threaded.asyncify.mjs", "wasm": "ort-wasm-simd-threaded.asyncify.wasm" },
+      "relaxedFlag": "--enable_wasm_relaxed_simd",
       "relaxedFiles": { "mjs": "ort-wasm-relaxedsimd-threaded.asyncify.mjs", "wasm": "ort-wasm-relaxedsimd-threaded.asyncify.wasm" }
     }
   }
