@@ -1,0 +1,12 @@
+{
+  "stock": {
+    "wasm-simd": {
+      "ort-wasm-simd-threaded.mjs": "d0927de033d74a3d0296f0ee9ea36685c72afbf89a264b275aa9bca9b8568183",
+      "ort-wasm-simd-threaded.wasm": "9f93ed8500122bedd88f87b1091abc59838db35e73b655d3dcb964d2638cf212"
+    },
+    "wasm-relaxed": {
+      "ort-wasm-relaxedsimd-threaded.mjs": "b3d0fac23c1f4584770ce9e3241af0436f752fc29d6d6e17157607bde5a2f660",
+      "ort-wasm-relaxedsimd-threaded.wasm": "0d5e390e9961ff24edff386eede57a3ec74d2cce1677ef6ee4327ca442f11bf7"
+    }
+  }
+}
