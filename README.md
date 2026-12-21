@@ -1,13 +1,13 @@
 # onnx-runtime
 
-ONNX Runtime Web 1.31.1, rebuilt with CPU (WebAssembly) kernel changes that give the same output bits as the stock build.
+ONNX Runtime Web 1.31.1, rebuilt with CPU (WebAssembly) kernel changes that give the same output bits as the stock build. Stock here means the same source built here without the changes, not the files npm ships.
 
 ## What changes
 
 Each change is a set, kept in `sets/<name>/`.
 
-- `q4-matmul`: `MatMulNBits` unpacks 4-bit weights one tile at a time instead of the whole matrix on every call. It applies only to 4-bit weights with block size 32 and no zero points, at the shapes its patch lists; everything else runs stock code.
-- `lm-head`: two operators in the `com.microsoft` domain, `LmHeadF32` and `LmHeadU8`, multiply against a vocabulary table in place instead of a packed or dequantized copy. Only models that use them are affected.
+- `q4-matmul`: `MatMulNBits` unpacks 4-bit weights one tile at a time instead of the whole matrix on every call. It applies only to 4-bit weights with block size 32, no zero points and no `g_idx`, at the shapes its patch lists; everything else runs stock code.
+- `lm-head`: two operators in the `com.microsoft` domain, `LmHeadF32` and `LmHeadU8`, multiply against a vocabulary table in place instead of a packed or dequantized copy. `LmHeadU8` equals stock only against a table supplied at run time (see its `set.json`), and for some small shapes it dequantizes the table for the call, as stock does. Only models that use them are affected.
 
 The stock graph each operator equals is in the set's `set.json`.
 
@@ -17,26 +17,25 @@ Every output element has the same 32 bits as stock gives. The one exception: a N
 
 1. Arithmetic: each set's C++ test compares its code with MLAS, ONNX Runtime's math library, bit for bit.
 2. Sessions: `tools/exact.mjs` runs each set's models on stock and on the engine at 1, 4 and 6 threads and requires the same output bytes.
-3. Bytes: builds reproduce byte for byte, and `pins/` holds the SHA-256 of every file.
+3. Bytes: two clean builds on one x86-64 machine gave the same bytes, and `pins/` holds the SHA-256 of every file.
 
 ## Build and verify
 
-Needs Docker and Node 24 or later.
+Needs an x86-64 machine with Docker, and Node 24 or later. Each build takes a long time and keeps its state in a Docker volume.
 
 ```sh
-node tools/build.mjs 1.31.1 --stock   # stock ONNX Runtime
-node tools/build.mjs 1.31.1 --tests   # the engine, then each set's C++ test
-node tools/build.mjs 1.31.1 --probe   # a build that reports which path a model takes
-node tools/build.mjs 1.31.1 --check   # build again and compare with pins/
-node tools/exact.mjs 1.31.1           # whole sessions, stock against engine
-npm test                              # the tools' own tests, no Docker
+node tools/build.mjs 1.31.1 --stock --check   # stock ONNX Runtime, compared with pins/
+node tools/build.mjs 1.31.1 --tests --check   # the engine, then each set's C++ test, compared with pins/
+node tools/build.mjs 1.31.1 --probe           # a build where the changed q4-matmul path throws; exact.mjs uses it to see which models take it
+node tools/exact.mjs 1.31.1                   # whole sessions, stock against engine
+npm test                                      # the tools' own tests, no Docker
 ```
 
 Builds land in `dist/1.31.1/`.
 
 ## Use
 
-A build gives two folders, `wasm-simd/` and `wasm-relaxed/` (relaxed SIMD). Load either with `onnxruntime-web` 1.31.1. `pick()` chooses relaxed SIMD on x86 browsers that support it and simd everywhere else:
+A build gives two folders for `onnxruntime-web` 1.31.1, `wasm-simd/` and `wasm-relaxed/` (relaxed SIMD). Choose with `pick()`. It returns simd unless the browser supports relaxed SIMD and can report an x86 processor, as the relaxed build's output is checked on x86 only:
 
 ```js
 import { pick } from './src/pick.mjs';
