@@ -35,7 +35,7 @@ Copy the layout of `sets/q4-matmul/` and work in this order.
 2. The models and their manifest:
    ```sh
    node sets/<name>/<version>/models.mjs dist/models-<name>
-   (cd dist/models-<name> && sha256sum *) > sets/<name>/<version>/models.sha256
+   (cd dist/models-<name> && sha256sum -t *) > sets/<name>/<version>/models.sha256
    ```
 3. The sessions: `node tools/build.mjs <version> --stock`, then `--probe`, then `node tools/exact.mjs <version>`, which generates the models again in the build container and fails if they are not the manifest's.
 
