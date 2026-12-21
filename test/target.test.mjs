@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadTarget } from '../tools/target.mjs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 test('1.31.1 target is complete', () => {
   const t = loadTarget('1.31.1');
@@ -15,4 +16,9 @@ test('1.31.1 target is complete', () => {
 
 test('an unknown target names the ones that exist', () => {
   assert.throws(() => loadTarget('9.9.9'), /9\.9\.9.*1\.31\.1/s);
+});
+
+test('the README names the newest target', () => {
+  const newest = readdirSync(new URL('../targets/', import.meta.url)).map((f) => f.replace('.json', '')).sort().at(-1);
+  assert.ok(readFileSync(new URL('../README.md', import.meta.url), 'utf8').includes(`ONNX Runtime Web ${newest},`));
 });
