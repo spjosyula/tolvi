@@ -10,8 +10,8 @@ const FLAVOUR = 'wasm';
 const IMAGE = 'onnx-runtime-build';
 const VOLUME = 'onnx-runtime-work';
 const DOCKER = 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe';
-const FLAGS = ['--stock', '--clean', '--check', '--tests', '--probe'];
-const USAGE = 'usage: node tools/build.mjs <target> [--stock] [--variant simd|relaxed|both] [--clean] [--check] [--tests] [--probe]';
+const FLAGS = ['--stock', '--clean', '--check', '--pin', '--tests', '--probe'];
+const USAGE = 'usage: node tools/build.mjs <target> [--stock] [--variant simd|relaxed|both] [--clean] [--check|--pin] [--tests] [--probe]';
 
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
@@ -26,6 +26,8 @@ export function plan(args) {
   if (has('--probe') && has('--stock')) throw new Error('--probe builds the sets, so it cannot be --stock');
   if (has('--probe') && at >= 0 && variant !== 'simd') throw new Error('--probe builds only the simd engine');
   if (has('--probe') && has('--check')) throw new Error('--probe builds are never pinned, so there is nothing to check');
+  if (has('--probe') && has('--pin')) throw new Error('--probe builds are never pinned, so they cannot be --pin');
+  if (has('--pin') && has('--check')) throw new Error('--pin rewrites pins/ from this build, so it cannot be --check');
   if (has('--tests') && has('--stock')) throw new Error('--tests runs the tests of the sets, so it cannot be --stock');
   return {
     target,
@@ -33,6 +35,7 @@ export function plan(args) {
     variants: has('--probe') ? ['simd'] : variant === 'both' ? ['simd', 'relaxed'] : [variant],
     clean: has('--clean'),
     check: has('--check'),
+    pin: has('--pin'),
     tests: has('--tests'),
     probe: has('--probe'),
   };
@@ -70,13 +73,15 @@ function docker() {
 }
 
 // Builds the target's image and returns a function that runs a command in it, with the repo at /repo.
+// The image is x86-64 only: the base image digest names every platform, and the tools it downloads are x86-64.
 export function container(version, target, stdio = 'inherit') {
   const { file, env } = docker();
   const run = (args) => execFileSync(file, args, { stdio, env });
   const image = `${IMAGE}:${version}`;
+  const platform = ['--platform', 'linux/amd64'];
   const args = Object.entries(target.build).flatMap(([k, v]) => ['--build-arg', `${k.toUpperCase()}=${v}`]);
-  run(['build', '-t', image, ...args, join(ROOT, 'build')]);
-  return (options, ...command) => run(['run', '--rm', ...options, '-v', `${ROOT}:/repo:ro`, image, ...command]);
+  run(['build', ...platform, '-t', image, ...args, join(ROOT, 'build')]);
+  return (options, ...command) => run(['run', '--rm', ...platform, ...options, '-v', `${ROOT}:/repo:ro`, image, ...command]);
 }
 
 function build(p, target, kind, tests) {
@@ -111,6 +116,7 @@ export function main(argv) {
       pins[kind] = { ...pins[kind], [f]: hashes };
       for (const [name, hash] of Object.entries(hashes)) console.log(`${hash}  ${f}/${name}`);
     }
+    if (!p.pin) return 0;
     mkdirSync(dirname(pinsFile), { recursive: true });
     writeFileSync(pinsFile, `${JSON.stringify(pins, null, 2)}\n`);
     return 0;

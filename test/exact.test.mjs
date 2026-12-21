@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bind, checkManifest, compare, setModels } from '../tools/exact.mjs';
+import { newest, targetVersions } from '../tools/target.mjs';
 
-const version = readdirSync(new URL('../targets/', import.meta.url))[0].slice(0, -'.json'.length);
+const version = newest(targetVersions());
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const floats = (...bits) => new Uint8Array(Uint32Array.from(bits).buffer);
 
