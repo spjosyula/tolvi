@@ -3,13 +3,20 @@
   "ort": { "tag": "v1.31.1", "commit": "6af1a932e2286d5c58166085d24c68783033edee" },
   "emsdk": "4.0.23",
   "emsdkDownloads": {
-    "aaa43392544d695232b70eda706d751f18980c2a-wasm-binaries.tar.xz": "5f1565fe45a1223cedf3b0300f5089c2c64954d2895b2aaedc85043c719be965",
-    "node-v22.16.0-linux-x64.tar.xz": "f4cb75bb036f0d0eddf6b79d9596df1aaab9ddccd6a20bf489be5abe9467e84e"
+    "aaa43392544d695232b70eda706d751f18980c2a-wasm-binaries.tar.xz": {
+      "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/aaa43392544d695232b70eda706d751f18980c2a/wasm-binaries.tar.xz",
+      "sha256": "5f1565fe45a1223cedf3b0300f5089c2c64954d2895b2aaedc85043c719be965"
+    },
+    "node-v22.16.0-linux-x64.tar.xz": {
+      "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/deps/node-v22.16.0-linux-x64.tar.xz",
+      "sha256": "f4cb75bb036f0d0eddf6b79d9596df1aaab9ddccd6a20bf489be5abe9467e84e"
+    }
   },
   "npm": { "onnxruntime-web": "1.31.1" },
   "build": {
     "image": "ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18",
     "snapshot": "20261220T170000Z",
+    "apt_sha256": "62c46c3ecc126828d9ed69d9f34c60ca6f682604003d78b03da19e786d4ade3b",
     "node": "26.15.1",
     "node_sha256": "382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae",
     "cmake": "3.31.10",

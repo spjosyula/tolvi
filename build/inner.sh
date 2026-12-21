@@ -36,10 +36,19 @@ git -C "$SRC" clean -fdq
 [ "$kind" = stock ] || node /repo/tools/apply.mjs "$SRC" "$target"
 
 cd "$SRC/cmake/external/emsdk"
-# emsdk keeps what it downloads, and the SDK is used only if those files are the ones the target lists.
+# With EMSDK_KEEP_DOWNLOADS, emsdk unpacks a file already in downloads/ instead of fetching it. So the archives the
+# target lists are fetched and checked here first. One with the wrong hash (a cut-off download) is fetched again,
+# unless emsdk has already installed something (a .emsdk_version file), as that may have come from it.
+mkdir -p downloads
+ok() { echo "$hash  downloads/$file" | sha256sum -c --status - 2>/dev/null; }
+while read -r file url hash; do
+  ok || [ -n "$(find . -name .emsdk_version -print -quit)" ] || curl -fsSL -o "downloads/$file" "$url"
+  ok || { echo "=== downloads/$file is missing or its SHA-256 is not $hash; if emsdk installed it, build with --clean"; exit 1; }
+done < <(field "Object.entries(t.emsdkDownloads).map(([f, d]) => [f, d.url, d.sha256].join(' ')).join('\n')")
 EMSDK_KEEP_DOWNLOADS=1 ./emsdk install "$emsdk" >/dev/null
-diff <(cd downloads && sha256sum -- *) <(field "Object.entries(t.emsdkDownloads).map(([f, h]) => h + '  ' + f).join('\n')") || {
-  echo "=== emsdk downloads differ from the target; a tree installed before emsdk kept its downloads needs --clean"
+# emsdk must have used only those: downloads/ holds exactly the files the target lists.
+diff <(ls downloads) <(field "Object.keys(t.emsdkDownloads).sort().join('\n')") || {
+  echo "=== emsdk downloads/ is not the target's list: < marks a file emsdk fetched, > a listed file that is gone"
   exit 1
 }
 ./emsdk activate "$emsdk" >/dev/null

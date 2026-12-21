@@ -2,6 +2,7 @@
 ARG IMAGE
 FROM ${IMAGE}
 ARG SNAPSHOT
+ARG APT_SHA256
 ARG NODE
 ARG NODE_SHA256
 ARG CMAKE
@@ -15,10 +16,15 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Packages come from the Ubuntu archive as it was at SNAPSHOT. The base image has no CA certificates for the
 # snapshot server's https, so its certificate is not checked; apt still checks every file against the signed InRelease.
-RUN apt-get -o APT::Snapshot="${SNAPSHOT}" -o Acquire::https::Verify-Peer=false update --error-on=any \
- && apt-get -o APT::Snapshot="${SNAPSHOT}" -o Acquire::https::Verify-Peer=false install -y \
+# dpkg's list of installed packages after this step (pip's come later) must hash to APT_SHA256, so a different signed
+# archive state served in place of SNAPSHOT fails the build.
+RUN [ -n "${SNAPSHOT}" ] || { echo "SNAPSHOT is empty"; exit 1; } \
+ && apt-get -o APT::Snapshot="${SNAPSHOT}" -o Acquire::https::snapshot.ubuntu.com::Verify-Peer=false update --error-on=any \
+ && apt-get -o APT::Snapshot="${SNAPSHOT}" -o Acquire::https::snapshot.ubuntu.com::Verify-Peer=false install -y \
     git python3 python3-pip curl xz-utils lbzip2 build-essential \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && got="$(dpkg-query -W | sort | sha256sum | cut -d' ' -f1)" \
+ && { [ "${got}" = "${APT_SHA256}" ] || { echo "installed packages: expected ${APT_SHA256}, got ${got}"; exit 1; }; }
 
 RUN printf '%s\n' "cmake==${CMAKE} --hash=sha256:${CMAKE_SHA256}" "ninja==${NINJA} --hash=sha256:${NINJA_SHA256}" \
     "packaging==${PACKAGING} --hash=sha256:${PACKAGING_SHA256}" >/tmp/tools.txt \
