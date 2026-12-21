@@ -8,5 +8,15 @@
       "ort-wasm-relaxedsimd-threaded.mjs": "b3d0fac23c1f4584770ce9e3241af0436f752fc29d6d6e17157607bde5a2f660",
       "ort-wasm-relaxedsimd-threaded.wasm": "0d5e390e9961ff24edff386eede57a3ec74d2cce1677ef6ee4327ca442f11bf7"
     }
+  },
+  "engine": {
+    "wasm-simd": {
+      "ort-wasm-simd-threaded.mjs": "9eba92354af52c011c499ccfbe3fa30de210a89ab06bacd79d15e0264dbe0ab9",
+      "ort-wasm-simd-threaded.wasm": "a3851e5c533f35b224a4b4c3482b94a0c80152008d6b1353b65ea3e3b1ecaf1f"
+    },
+    "wasm-relaxed": {
+      "ort-wasm-relaxedsimd-threaded.mjs": "f2135785d9c4310929fac8ca154421ffaa3fe57f199f6de2fa2adbd7b1be5ca0",
+      "ort-wasm-relaxedsimd-threaded.wasm": "7e63d849e342462f126cf562875f77c2f2f78a67b2bda85024ea64d159ae3286"
+    }
   }
 }
