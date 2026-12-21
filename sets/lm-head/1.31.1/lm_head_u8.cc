@@ -5,9 +5,11 @@
 // lm_head_u8_math.h holds the arithmetic and the order it reproduces.
 //
 // Y = A x dequantize(B), bit-identical to MatMul over the dequantized table on WebAssembly, while reading 1 byte per
-// weight instead of 4.
+// weight instead of 4. For the shapes and pool sizes where MLAS would not run the panels' order (see PanelsAreStock),
+// it does what stock does instead: dequantizes the table into a K x N float buffer for the call and runs MLAS on it.
 
 #include "core/common/common.h"
+#include "core/common/safeint.h"
 #include "core/framework/op_kernel.h"
 #include "core/platform/threadpool.h"
 #include "contrib_ops/cpu/lm_head_u8_math.h"
@@ -51,8 +53,16 @@ class LmHeadU8 final : public OpKernel {
     const uint8_t* B = b_t->Data<uint8_t>();
     float* Y = y_t->MutableData<float>();
 
-    const lm_head_u8_math::Dequant dq = lm_head_u8_math::DequantOf(zp, scale);
     concurrency::ThreadPool* tp = ctx->GetOperatorThreadPool();
+    if (!lm_head_u8_math::PanelsAreStock(M, N, K,
+                                         static_cast<size_t>(concurrency::ThreadPool::DegreeOfParallelism(tp)))) {
+      AllocatorPtr alloc;
+      ORT_RETURN_IF_ERROR(ctx->GetTempSpaceAllocator(&alloc));
+      auto w = IAllocator::MakeUniquePtr<float>(alloc, SafeInt<size_t>(K) * N);
+      lm_head_u8_math::Stock(A, B, Y, M, N, K, zp, scale, w.get(), tp);
+      return Status::OK();
+    }
+    const lm_head_u8_math::Dequant dq = lm_head_u8_math::DequantOf(zp, scale);
     const std::ptrdiff_t tasks = std::max<std::ptrdiff_t>(
         1, std::min<std::ptrdiff_t>(concurrency::ThreadPool::DegreeOfParallelism(tp), static_cast<std::ptrdiff_t>(panels)));
     concurrency::ThreadPool::TrySimpleParallelFor(tp, tasks, [&](std::ptrdiff_t t) {
