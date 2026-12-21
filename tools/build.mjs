@@ -69,19 +69,23 @@ function docker() {
   return { file: DOCKER, env: { ...env, [path]: `${dirname(DOCKER)}${delimiter}${env[path]}` } };
 }
 
-function build(p, target, kind, tests) {
+// Builds the target's image and returns a function that runs a command in it, with the repo at /repo.
+export function container(version, target, stdio = 'inherit') {
   const { file, env } = docker();
-  const run = (args) => execFileSync(file, args, { stdio: 'inherit', env });
-  const image = `${IMAGE}:${p.target}`;
-  const dist = join(ROOT, 'dist', p.target);
-  mkdirSync(dist, { recursive: true });
+  const run = (args) => execFileSync(file, args, { stdio, env });
+  const image = `${IMAGE}:${version}`;
   const args = Object.entries(target.build).flatMap(([k, v]) => ['--build-arg', `${k.toUpperCase()}=${v}`]);
   run(['build', '-t', image, ...args, join(ROOT, 'build')]);
-  run([
-    'run', '--rm', '-e', `TESTS=${tests.join(' ')}`,
-    '-v', `${VOLUME}:/ort`, '-v', `${ROOT}:/repo:ro`, '-v', `${dist}:/out`, image,
+  return (options, ...command) => run(['run', '--rm', ...options, '-v', `${ROOT}:/repo:ro`, image, ...command]);
+}
+
+function build(p, target, kind, tests) {
+  const dist = join(ROOT, 'dist', p.target);
+  mkdirSync(dist, { recursive: true });
+  container(p.target, target)(
+    ['-e', `TESTS=${tests.join(' ')}`, '-v', `${VOLUME}:/ort`, '-v', `${dist}:/out`],
     'bash', '/repo/build/inner.sh', p.target, FLAVOUR, kind, p.clean ? 'clean' : 'keep', ...p.variants,
-  ]);
+  );
   return kind === 'stock' ? join(dist, 'stock') : dist;
 }
 
