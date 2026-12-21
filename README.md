@@ -7,7 +7,7 @@ ONNX Runtime Web 1.31.1, rebuilt with CPU (WebAssembly) kernel changes that give
 Each change is a set, kept in `sets/<name>/`.
 
 - `q4-matmul`: `MatMulNBits` unpacks 4-bit weights one tile at a time instead of the whole matrix on every call. It applies only to 4-bit weights with block size 32, no zero points and no `g_idx`, at the shapes its patch lists; everything else runs stock code.
-- `lm-head`: two operators in the `com.microsoft` domain, `LmHeadF32` and `LmHeadU8`, multiply against a vocabulary table in place instead of a packed or dequantized copy. `LmHeadU8` equals stock only against a table supplied at run time (see its `set.json`), and for some small shapes it dequantizes the table for the call, as stock does. Only models that use them are affected.
+- `lm-head`: two operators in the `com.microsoft` domain, `LmHeadF32` and `LmHeadU8`, multiply against a vocabulary table in place instead of a packed or dequantized copy. `LmHeadU8` equals stock only against a table supplied at run time (see its `set.json`), and for some small tables, depending on the thread count, it dequantizes the table for the call, as stock does. Only models that use them are affected.
 
 The stock graph each operator equals is in the set's `set.json`.
 
