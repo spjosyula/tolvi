@@ -1,5 +1,5 @@
 {
-  "description": "The vocabulary projection on WebAssembly as two operators that read the table in place instead of a packed or dequantized copy: LmHeadF32 with the same float operations in the same order as FusedMatMul(transB=1) with B pre-packed, LmHeadU8 as MatMul over the dequantized 8-bit table",
+  "description": "The vocabulary projection on WebAssembly as two operators that read the table in place instead of a packed or dequantized copy. LmHeadF32 gives the bits of FusedMatMul(transB=1) with a constant, pre-packed B. LmHeadU8 gives the bits of MatMul over DequantizeLinear of the 8-bit table supplied at run time, not as a constant: a constant table is pre-packed or rewritten by the optimizer and gives other bits. A NaN result may differ from stock's in payload or sign.",
   "tier": "exact",
   "mirrors": [
     "onnxruntime/contrib_ops/cpu/fused_matmul.cc",
@@ -7,6 +7,7 @@
     "onnxruntime/core/providers/cpu/math/matmul.h",
     "onnxruntime/core/providers/cpu/math/gemm.cc",
     "onnxruntime/core/providers/cpu/math/matmul_helper.h",
+    "onnxruntime/core/providers/cpu/quantization/quantize_linear.cc",
     "onnxruntime/core/mlas/inc/mlas.h",
     "onnxruntime/core/mlas/lib/mlasi.h",
     "onnxruntime/core/mlas/lib/sgemm.cpp",
