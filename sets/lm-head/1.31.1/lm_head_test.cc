@@ -6,7 +6,10 @@
 //   MlasGemmPackB(CblasTrans) then MlasGemmBatch with BIsPacked.
 // - LmHeadU8 against what MatMul runs on the dequantized table as a runtime fp32 B: MlasGemmBatch(NoTrans, NoTrans),
 //   which takes the GEMV kernel for M == 1 and the K-block kernel otherwise.
-// - The same K-block order with the wrong block size, which must be reported as different: the check can fail.
+// - LmHeadU8 as the kernel runs it (the panels where PanelsAreStock() says so, else MLAS on a dequantized copy)
+//   against that, over a sweep of shapes and pool sizes, counting how many cases take each path.
+// - The same K-block order with the wrong block size, and the panels where PanelsAreStock() says no, which must be
+//   reported as different: the check can fail.
 // Built with emscripten against an engine build's own libonnxruntime_mlas.a and run under node. Prints PASS or the
 // first differing element, and exits 1 if any check fails.
 #include "core/mlas/inc/mlas.h"
@@ -23,16 +26,21 @@
 #include <functional>
 #include <vector>
 
-// MLAS asks the engine's thread pool how many threads it has (MlasGetMaximumThreadCount). The test passes no pool,
-// so MLAS runs on this thread: one, which does not change any value (every element is one kernel call per K block).
+// MLAS asks the engine's thread pool for its degree of parallelism (MlasGetMaximumThreadCount, mlasi.h:2057-2067) and
+// splits a product into that many parts or fewer. Here it gets `test_dop`, and as the test passes no pool, the parts
+// then run one after another on this thread (MlasTrySimpleParallel, threading.cpp:61-95; TrySimpleParallelFor,
+// threadpool.h:296-306). That gives the bits a pool of that size gives: each part is a range of rows or columns
+// fixed by its thread index alone, computed with buffers of its own on its own stack and written only to its own
+// outputs, and K is never split (sgemm.cpp:1096-1097, 1456-1511, 1545-1596).
 namespace onnxruntime {
 namespace concurrency {
+int test_dop = 1;
 class ThreadPool {
  public:
   static int DegreeOfParallelism(const ThreadPool*);
   void SimpleParallelFor(std::ptrdiff_t total, const std::function<void(std::ptrdiff_t)>& fn);
 };
-int ThreadPool::DegreeOfParallelism(const ThreadPool*) { return 1; }
+int ThreadPool::DegreeOfParallelism(const ThreadPool*) { return test_dop; }
 void ThreadPool::SimpleParallelFor(std::ptrdiff_t total, const std::function<void(std::ptrdiff_t)>& fn) {
   for (std::ptrdiff_t i = 0; i < total; ++i) fn(i);
 }
@@ -62,13 +70,14 @@ float Value() {
   return (static_cast<float>(Next() % 2000001) - 1000000.0f) * 1e-6f;
 }
 
-// The first element whose bits differ, or the size when there is none.
+// The first element whose bits differ, unless both are NaN (a NaN's payload and sign may differ from stock's), or the
+// size when there is none.
 size_t FirstDifference(const std::vector<float>& x, const std::vector<float>& y) {
   for (size_t i = 0; i < x.size(); ++i) {
     uint32_t u, v;
     std::memcpy(&u, &x[i], 4);
     std::memcpy(&v, &y[i], 4);
-    if (u != v) return i;
+    if (u != v && !(std::isnan(x[i]) && std::isnan(y[i]))) return i;
   }
   return x.size();
 }
@@ -247,6 +256,88 @@ int CheckU8Blocks(size_t M, size_t N, size_t K) {
                      });
 }
 
+// LmHeadU8 as lm_head_u8.cc computes it on a pool of test_dop: the panels if PanelsAreStock(), else Stock().
+// `force_panels` takes the panels whatever PanelsAreStock() says.
+std::vector<float> U8Kernel(const U8Case& c, bool force_panels = false) {
+  std::vector<float> got(c.M * c.N, -7.0f);
+  const size_t dop = static_cast<size_t>(onnxruntime::concurrency::test_dop);
+  if (force_panels || lm_head_u8_math::PanelsAreStock(c.M, c.N, c.K, dop)) {
+    const size_t panels = (c.N + lm_head_u8_math::kPanel - 1) / lm_head_u8_math::kPanel;
+    const lm_head_u8_math::Dequant dq = lm_head_u8_math::DequantOf(c.zp, c.scale);
+    lm_head_u8_math::Panels(c.a.data(), c.b.data(), got.data(), c.M, c.N, c.K, dq, 0, panels);
+    if (c.M == 1) lm_head_u8_math::Tails(c.a.data(), c.b.data(), got.data(), c.N, c.K, c.zp, c.scale);
+  } else {
+    std::vector<float> w(c.K * c.N, 7.0f);
+    lm_head_u8_math::Stock(c.a.data(), c.b.data(), got.data(), c.M, c.N, c.K, c.zp, c.scale, w.data(), nullptr);
+  }
+  return got;
+}
+
+// Every shape class at every pool size: N <= M (MLAS splits rows, and a thread may get one), threads with 64 columns
+// or fewer while N < K (a K block over 128), N >= K, K <= 128, K not a multiple of 128, N not a multiple of 16, one
+// row. Fails if any case differs from MLAS, or if either path is never taken.
+int SweepU8() {
+  const size_t Ms[] = {1, 2, 3, 4, 5, 16, 17};
+  const size_t Ks[] = {1, 5, 64, 128, 129, 160, 256, 500, 512, 513, 1024};
+  const size_t Ns[] = {1, 3, 15, 16, 17, 32, 48, 64, 65, 96, 128, 192, 256, 1003, 2048, 2050};
+  const int dops[] = {1, 2, 4, 6, 8};
+  const struct { int32_t zp; float scale; } dq[] = {{131, 0.0123f}, {0, -0.75f}, {255, 1e-3f}};
+  size_t cases = 0, fast = 0, fallback = 0, bad = 0, i = 0;
+  for (size_t M : Ms)
+    for (size_t K : Ks)
+      for (size_t N : Ns) {
+        const auto& q = dq[i++ % 3];
+        const U8Case c = MakeU8(M, N, K, q.zp, q.scale, false);
+        for (int dop : dops) {
+          onnxruntime::concurrency::test_dop = dop;
+          ++cases;
+          ++(lm_head_u8_math::PanelsAreStock(M, N, K, static_cast<size_t>(dop)) ? fast : fallback);
+          const std::vector<float> ref = U8Mlas(c), got = U8Kernel(c);
+          const size_t d = FirstDifference(ref, got);
+          if (d < ref.size() && ++bad <= 20) {
+            uint32_t x, y;
+            std::memcpy(&x, &ref[d], 4);
+            std::memcpy(&y, &got[d], 4);
+            std::printf("FAIL u8 sweep M=%zu N=%zu K=%zu dop=%d zp=%d %s at row %zu col %zu: MLAS %08x ours %08x\n", M,
+                        N, K, dop, static_cast<int>(q.zp),
+                        lm_head_u8_math::PanelsAreStock(M, N, K, static_cast<size_t>(dop)) ? "panels" : "fallback",
+                        d / N, d % N, x, y);
+          }
+        }
+      }
+  onnxruntime::concurrency::test_dop = 1;
+  const bool ok = bad == 0 && fast > 0 && fallback > 0;
+  std::printf("%s u8 sweep: %zu cases, %zu on the panels, %zu on the fallback, %zu differ from MLAS\n",
+              ok ? "ok" : "FAIL", cases, fast, fallback, bad);
+  return ok ? 0 : 1;
+}
+
+// The shapes and pool sizes where LmHeadU8 was measured to differ from stock MatMul before the fallback existed:
+// PanelsAreStock() must say no to each, and the panels there must be reported as different, so the check can fail.
+int CheckU8Fallbacks() {
+  const struct { size_t M, N, K; int dop; } audit[] = {{3, 192, 512, 4}, {3, 192, 512, 6}, {3, 64, 512, 1},
+                                                       {3, 64, 512, 4},  {3, 64, 512, 6},  {4, 3, 512, 1},
+                                                       {4, 3, 512, 4},   {4, 3, 512, 6}};
+  int bad = 0;
+  for (const auto& s : audit) {
+    const U8Case c = MakeU8(s.M, s.N, s.K, 131, 0.0123f, false);
+    onnxruntime::concurrency::test_dop = s.dop;
+    if (lm_head_u8_math::PanelsAreStock(s.M, s.N, s.K, static_cast<size_t>(s.dop))) {
+      std::printf("FAIL u8 M=%zu N=%zu K=%zu dop=%d: PanelsAreStock() says yes where stock differs\n", s.M, s.N, s.K,
+                  s.dop);
+      bad = 1;
+    } else if (FirstDifference(U8Mlas(c), U8Kernel(c, true)) == c.M * c.N) {
+      std::printf("FAIL u8 M=%zu N=%zu K=%zu dop=%d: the panels give MLAS's bits too, so the check cannot tell\n", s.M,
+                  s.N, s.K, s.dop);
+      bad = 1;
+    } else {
+      std::printf("ok u8 M=%zu N=%zu K=%zu dop=%d: the panels are reported as different\n", s.M, s.N, s.K, s.dop);
+    }
+  }
+  onnxruntime::concurrency::test_dop = 1;
+  return bad;
+}
+
 }  // namespace
 
 int main() {
@@ -263,7 +354,8 @@ int main() {
   bad |= CheckF32Blocks(3, 1003, 512);
 
   // LmHeadU8. M == 1 takes MLAS's GEMV order, including its scalar tail for the last N % 4 columns; M == 3 the K-block
-  // order, which LmHeadU8 reproduces with MLAS's block of 128 while each thread's N >= K (as in every shape below).
+  // order, which LmHeadU8 reproduces with MLAS's block of 128 while each thread's N >= K (as in every shape below, run
+  // here with one thread; SweepU8 covers the other shapes and pool sizes).
   // N not a multiple of 16 (padding columns) or of 4 (the tail), K not a multiple of 4 or of 128, K of 1, and zero
   // points of 0, mid-range and 255.
   const size_t u8_shapes[][3] = {{1, 51865, 512}, {1, 1003, 300}, {1, 37, 129}, {1, 9, 5},     {1, 16, 1},
@@ -277,6 +369,8 @@ int main() {
   bad |= CheckU8(1, 1003, 300, 128, 0.0123f, true);
   bad |= CheckU8(3, 1003, 300, 128, 0.0123f, true);
   bad |= CheckU8Blocks(3, 1003, 512);
+  bad |= CheckU8Fallbacks();
+  bad |= SweepU8();
   std::printf(bad ? "FAIL\n" : "PASS\n");
   return bad;
 }
