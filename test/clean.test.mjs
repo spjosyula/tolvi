@@ -8,7 +8,7 @@ const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'ut
 const read = (file) => readFileSync(new URL(file, root), 'utf8');
 
 const VERSION = /\b1\.(2\d|3\d)\.\d+\b|\b4\.0\.\d+\b|\b[0-9a-f]{40}\b/;
-const VERSION_FILES = ['package.json', 'package-lock.json', 'tools/requirements.txt', 'THIRD-PARTY-NOTICES.txt', 'test/target.test.mjs'];
+const VERSION_FILES = ['package.json', 'package-lock.json', 'tools/requirements.txt', 'THIRD-PARTY-NOTICES.txt', 'test/target.test.mjs', 'README.md'];
 const PRIVATE = /spike\/|superpowers|PREREG|\bH5\b|\bH7[ab]\b|\bA1\b|\bX1\b|\bS[0-3]\b|Stage [12]|Claude|TODO|Ratproof/;
 const TOP_LEVEL = [
   'README.md', 'CONTRIBUTING.md', 'LICENSE', 'THIRD-PARTY-NOTICES.txt',
