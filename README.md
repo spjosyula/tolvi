@@ -7,7 +7,7 @@ ONNX Runtime Web 1.31.1, rebuilt with CPU (WebAssembly) kernel changes that give
 Each change is a set, kept in `sets/<name>/`.
 
 - `q4-matmul`: `MatMulNBits` unpacks 4-bit weights one tile at a time instead of the whole matrix on every call. It applies only to 4-bit weights with block size 32, no zero points and no `g_idx`, at the shapes its patch lists; everything else runs stock code.
-- `lm-head`: two operators in the `com.microsoft` domain, `LmHeadF32` and `LmHeadU8`, multiply against a vocabulary table in place instead of a packed or dequantized copy. `LmHeadU8` equals stock only against a table supplied at run time (see its `set.json`), and for some small tables, depending on the thread count, it dequantizes the table for the call, as stock does. Only models that use them are affected.
+- `lm-head`: three operators in the `com.microsoft` domain, `LmHeadF32`, `LmHeadF16` and `LmHeadU8`, multiply against a vocabulary table in place instead of a packed, widened or dequantized copy; `LmHeadF16` keeps an fp16 table in fp16 and widens each value in registers. `LmHeadU8` equals stock only against a table supplied at run time (see its `set.json`), and for some small tables, depending on the thread count, it dequantizes the table for the call, as stock does. Only models that use them are affected.
 
 The stock graph each operator equals is in the set's `set.json`.
 
@@ -45,7 +45,7 @@ ort.env.wasm.wasmPaths = (await pick('/engine')).wasmPaths; // /engine holds bot
 ## Status
 
 - Not on npm.
-- No converter here writes a model that uses `LmHeadF32` or `LmHeadU8`.
+- No converter here writes a model that uses `LmHeadF32`, `LmHeadF16` or `LmHeadU8`.
 - Tested in Node, not yet in browsers.
 - WebAssembly CPU only; no WebGPU build.
 

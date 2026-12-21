@@ -1,30 +1,32 @@
 diff --git a/onnxruntime/contrib_ops/cpu/cpu_contrib_kernels.cc b/onnxruntime/contrib_ops/cpu/cpu_contrib_kernels.cc
-index 194c4da..5457fd9 100644
+index 194c4da..3a34b70 100644
 --- a/onnxruntime/contrib_ops/cpu/cpu_contrib_kernels.cc
 +++ b/onnxruntime/contrib_ops/cpu/cpu_contrib_kernels.cc
-@@ -73,6 +73,8 @@ class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, Gathe
+@@ -73,6 +73,9 @@ class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, Gathe
  class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, TransposeMatMul);  // backward compatibility
  class ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, float, FusedMatMul);
  class ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, double, FusedMatMul);
 +class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadU8);
 +class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadF32);
++class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadF16);
  class ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, float, MatMulNBits);
  class ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, MLFloat16, MatMulNBits);
  class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, MatMulBnb4);
-@@ -420,6 +422,8 @@ Status RegisterCpuContribKernels(KernelRegistry& kernel_registry) {
+@@ -420,6 +423,9 @@ Status RegisterCpuContribKernels(KernelRegistry& kernel_registry) {
        // backward compatibility: TransposeMatMul is the old name for FusedMatMul
        BuildKernelCreateInfo<ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, float, FusedMatMul)>,
        BuildKernelCreateInfo<ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, double, FusedMatMul)>,
 +      BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadU8)>,
 +      BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadF32)>,
++      BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadF16)>,
        BuildKernelCreateInfo<ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, float, MatMulNBits)>,
        BuildKernelCreateInfo<ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, MLFloat16, MatMulNBits)>,
        BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, MatMulBnb4)>,
 diff --git a/onnxruntime/core/graph/contrib_ops/contrib_defs.cc b/onnxruntime/core/graph/contrib_ops/contrib_defs.cc
-index c3a0f94..b9ed116 100644
+index c3a0f94..d830832 100644
 --- a/onnxruntime/core/graph/contrib_ops/contrib_defs.cc
 +++ b/onnxruntime/core/graph/contrib_ops/contrib_defs.cc
-@@ -4178,6 +4178,46 @@ This operator is intended as a decode-oriented QKV fusion primitive.
+@@ -4178,6 +4178,65 @@ This operator is intended as a decode-oriented QKV fusion primitive.
          }
        });
  
@@ -57,6 +59,25 @@ index c3a0f94..b9ed116 100644
 +      .SetDoc("Y = A x transpose(B), bit-identical to FusedMatMul(A, B, transB=1, alpha=1) with B pre-packed by MLAS on WebAssembly. B is read in place: no pre-packed copy.")
 +      .Input(0, "A", "[..., K]", "tensor(float)")
 +      .Input(1, "B", "[N, K], row-major", "tensor(float)")
++      .Output(0, "Y", "[..., N]", "tensor(float)")
++      .TypeAndShapeInferenceFunction([](ONNX_NAMESPACE::InferenceContext& ctx) {
++        updateOutputElemType(ctx, 0, ONNX_NAMESPACE::TensorProto::FLOAT);
++        if (!hasInputShape(ctx, 0) || !hasInputShape(ctx, 1)) return;
++        auto shape = getInputShape(ctx, 0);
++        const auto& b_shape = getInputShape(ctx, 1);
++        if (shape.dim_size() < 1 || b_shape.dim_size() != 2) return;
++        *shape.mutable_dim(shape.dim_size() - 1) = b_shape.dim(0);
++        updateOutputShape(ctx, 0, shape);
++      });
++
++  // The vocabulary projection read from an fp16 table, widened in registers; see
++  // contrib_ops/cpu/lm_head_f16_math.h.
++  ONNX_CONTRIB_OPERATOR_SCHEMA(LmHeadF16)
++      .SetDomain(kMSDomain)
++      .SinceVersion(1)
++      .SetDoc("Y = A x transpose(float(B)), bit-identical to FusedMatMul(A, W, transB=1, alpha=1) with W the fp32 widening of B, constant and pre-packed by MLAS on WebAssembly. B stays fp16: no fp32 or packed copy.")
++      .Input(0, "A", "[..., K]", "tensor(float)")
++      .Input(1, "B", "[N, K], row-major", "tensor(float16)")
 +      .Output(0, "Y", "[..., N]", "tensor(float)")
 +      .TypeAndShapeInferenceFunction([](ONNX_NAMESPACE::InferenceContext& ctx) {
 +        updateOutputElemType(ctx, 0, ONNX_NAMESPACE::TensorProto::FLOAT);
