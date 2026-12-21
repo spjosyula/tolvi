@@ -1,11 +1,12 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applySets, main } from '../tools/apply.mjs';
+import { newest, targetVersions } from '../tools/target.mjs';
 
 const target = { version: 'next' };
 
@@ -135,7 +136,7 @@ test('the command line answers a bad call with one usage line', () => {
 });
 
 test('the command line says when there is nothing to apply', () => {
-  const version = readdirSync(new URL('../targets/', import.meta.url))[0].slice(0, -'.json'.length);
+  const version = newest(targetVersions());
   const log = mock.method(console, 'log', () => {});
   try {
     assert.equal(main(['tree', version, '--dry-run'], { sets: [] }), 0);
