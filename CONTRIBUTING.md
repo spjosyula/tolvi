@@ -29,13 +29,13 @@ An exact set must ship:
 Copy the layout of `sets/q4-matmul/`, then in this order:
 
 ```sh
-node tools/build.mjs <version> --tests                  # 1. the C++ test
-node sets/<name>/<version>/models.mjs dist/models-<name>   # 2. the models
+node tools/build.mjs <version> --tests                     # 1. the C++ test
+rm -rf dist/models-<name>                                  # 2. the models; a stale file would enter the manifest
+node sets/<name>/<version>/models.mjs dist/models-<name>
 (cd dist/models-<name> && sha256sum -t *) > sets/<name>/<version>/models.sha256
-node tools/build.mjs <version> --stock                  # 3. the sessions
-node tools/build.mjs <version> --probe
-node tools/exact.mjs <version>
 ```
+
+3. The sessions: pin the engine and run `tools/exact.mjs` as under pull requests.
 
 ## A new upstream version
 
@@ -44,17 +44,22 @@ node tools/upstream.mjs               # is there a newer onnxruntime-web?
 node tools/upstream.mjs --try <tag>   # does each set still apply, and did its mirrors change?
 ```
 
-Add `targets/<version>.json` and a `<version>/` folder in each set. A set reported `ok` can be copied unchanged; one reported `review` needs its patch read against the new code first.
+Both need `gh`, the GitHub CLI, signed in.
+
+Add `targets/<version>.json` and a `<version>/` folder in each set. The target needs every `build` hash (the image build prints the package list's hash when it differs from `apt_sha256`) and `emsdkDownloads`: each archive emsdk unpacks, with its URL and SHA-256. A set reported `ok` can be copied unchanged; one reported `review` needs its patch read against the new code first.
 
 ## Pull requests
 
-Work on a branch and open a pull request. CI runs `npm test`; builds and `tools/exact.mjs` are run locally. If the engine's bytes change, update `pins/` once two builds agree:
+Work on a branch and open a pull request. CI runs `npm test`; builds and `tools/exact.mjs` are run locally. `tools/exact.mjs` needs stock built once (`--stock --check`, or `--stock --pin` for a new version). If the engine's bytes change, update `pins/` once two builds agree, then rebuild the probe from the changed source:
 
 ```sh
-node tools/build.mjs <version> --tests           # writes the new hashes
+node tools/build.mjs <version> --tests --pin     # writes the new hashes
 node tools/build.mjs <version> --clean --check   # must give the same bytes
+node tools/build.mjs <version> --probe
 node tools/exact.mjs <version>
 ```
+
+`--clean` removes every build tree in the Docker volume, stock's and the probe's too; the files in `dist/` stay.
 
 ## Commit messages
 
