@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkPins, plan, setTests } from '../tools/build.mjs';
+import { newest, targetVersions } from '../tools/target.mjs';
 
-const version = readdirSync(new URL('../targets/', import.meta.url))[0].slice(0, -'.json'.length);
+const version = newest(targetVersions());
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
 function fixture() {
@@ -42,10 +43,11 @@ test('a folder with no pins fails the check', () => {
 
 test('the flags are read', () => {
   assert.deepEqual(plan([version, '--stock']), {
-    target: version, stock: true, variants: ['simd', 'relaxed'], clean: false, check: false, tests: false, probe: false,
+    target: version, stock: true, variants: ['simd', 'relaxed'], clean: false, check: false, pin: false, tests: false, probe: false,
   });
   assert.deepEqual(plan([version, '--variant', 'relaxed', '--clean', '--check']).variants, ['relaxed']);
   assert.deepEqual(plan([version, '--probe']).variants, ['simd']);
+  assert.equal(plan([version, '--tests', '--pin']).pin, true);
 });
 
 test('an unknown target is refused before Docker starts', () => {
@@ -60,6 +62,11 @@ test('a bad call is refused with the usage line', () => {
 
 test('--probe with --stock is refused', () => {
   assert.throws(() => plan([version, '--probe', '--stock']), /--probe.*--stock/);
+});
+
+test('--pin with --check or --probe is refused', () => {
+  assert.throws(() => plan([version, '--pin', '--check']), /--pin.*--check/);
+  assert.throws(() => plan([version, '--probe', '--pin']), /--probe.*--pin/);
 });
 
 test('--tests with --stock is refused', () => {
