@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { applySets } from './apply.mjs';
-import { listSets, loadTarget } from './target.mjs';
+import { compare, listSets, loadTarget, newest, targetVersions } from './target.mjs';
 
 const ORT = 'microsoft/onnxruntime';
 const SETS = fileURLToPath(new URL('../sets/', import.meta.url));
@@ -41,16 +41,6 @@ export const fetchers = {
     }
   },
 };
-
-const compare = (a, b) => {
-  const [x, y] = [a, b].map((v) => v.split('.').map(Number));
-  return x.map((n, i) => n - y[i]).find(Boolean) ?? 0;
-};
-
-const targetVersions = () =>
-  readdirSync(new URL('../targets/', import.meta.url)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
-
-const newest = (versions) => versions.reduce((a, b) => (compare(a, b) >= 0 ? a : b));
 
 export async function report(fetchers, { versions = targetVersions() } = {}) {
   const [ortWeb, transformers, mainPackage] = await Promise.all([
