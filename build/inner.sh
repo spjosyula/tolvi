@@ -36,7 +36,12 @@ git -C "$SRC" clean -fdq
 [ "$kind" = stock ] || node /repo/tools/apply.mjs "$SRC" "$target"
 
 cd "$SRC/cmake/external/emsdk"
-./emsdk install "$emsdk" >/dev/null
+# emsdk keeps what it downloads, and the SDK is used only if those files are the ones the target lists.
+EMSDK_KEEP_DOWNLOADS=1 ./emsdk install "$emsdk" >/dev/null
+diff <(cd downloads && sha256sum -- *) <(field "Object.entries(t.emsdkDownloads).map(([f, h]) => h + '  ' + f).join('\n')") || {
+  echo "=== emsdk downloads differ from the target; a tree installed before emsdk kept its downloads needs --clean"
+  exit 1
+}
 ./emsdk activate "$emsdk" >/dev/null
 source ./emsdk_env.sh >/dev/null
 

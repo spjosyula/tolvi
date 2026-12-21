@@ -9,6 +9,10 @@ test('1.31.1 target is complete', () => {
   assert.equal(t.ort.commit, '6af1a932e2286d5c58166085d24c68783033edee');
   assert.equal(t.emsdk, '4.0.23');
   assert.equal(t.npm['onnxruntime-web'], '1.31.1');
+  assert.match(t.build.snapshot, /^\d{8}T\d{6}Z$/);
+  for (const k of ['node', 'cmake', 'ninja', 'packaging']) assert.match(t.build[`${k}_sha256`], /^[0-9a-f]{64}$/);
+  assert.ok(Object.keys(t.emsdkDownloads).length);
+  for (const h of Object.values(t.emsdkDownloads)) assert.match(h, /^[0-9a-f]{64}$/);
   assert.equal(t.flavours.wasm.built, true);
   assert.deepEqual(t.flavours.wasm.files, { mjs: 'ort-wasm-simd-threaded.mjs', wasm: 'ort-wasm-simd-threaded.wasm' });
   assert.deepEqual(t.flavours.wasm.relaxedFiles, { mjs: 'ort-wasm-relaxedsimd-threaded.mjs', wasm: 'ort-wasm-relaxedsimd-threaded.wasm' });
