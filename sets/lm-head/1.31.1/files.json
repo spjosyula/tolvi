@@ -4,8 +4,9 @@
     "lm_head_u8.cc": "onnxruntime/contrib_ops/cpu/lm_head_u8.cc",
     "lm_head_u8_math.h": "onnxruntime/contrib_ops/cpu/lm_head_u8_math.h",
     "lm_head_f32.cc": "onnxruntime/contrib_ops/cpu/lm_head_f32.cc",
-    "lm_head_f32_math.h": "onnxruntime/contrib_ops/cpu/lm_head_f32_math.h"
+    "lm_head_f32_math.h": "onnxruntime/contrib_ops/cpu/lm_head_f32_math.h",
+    "lm_head_f16_math.h": "onnxruntime/contrib_ops/cpu/lm_head_f16_math.h"
   },
-  "tests": ["lm_head_test.cc"],
+  "tests": ["lm_head_test.cc", "lm_head_f16_test.cc"],
   "models": { "generator": "models.mjs", "manifest": "models.sha256" }
 }

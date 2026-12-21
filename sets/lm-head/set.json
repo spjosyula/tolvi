@@ -18,6 +18,12 @@
     "include/onnxruntime/core/platform/threadpool.h",
     "onnxruntime/core/common/threadpool.cc",
     "cmake/onnxruntime_mlas.cmake",
-    "cmake/adjust_global_compile_flags.cmake"
+    "cmake/adjust_global_compile_flags.cmake",
+    "include/onnxruntime/core/session/onnxruntime_float16.h",
+    "onnxruntime/core/providers/cpu/tensor/cast_op.cc",
+    "onnxruntime/core/mlas/lib/cast.cpp",
+    "onnxruntime/core/optimizer/insert_cast_transformer.cc",
+    "onnxruntime/core/optimizer/fuse_initializers_transformer.cc",
+    "onnxruntime/core/optimizer/graph_transformer_utils.cc"
   ]
 }
