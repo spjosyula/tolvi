@@ -2,10 +2,12 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Writes the ONNX models of the sets' model generators and of tools/exact.mjs: fixed shapes, int attributes, float,
-// uint8 and int32 tensors, opset 21 and com.microsoft 1. Protobuf by hand, so the bytes depend on nothing outside
+// float16, uint8 and int32 tensors, opset 21 and com.microsoft 1. Protobuf by hand, so the bytes depend on nothing outside
 // this repository but the pinned Node.
 
-const TYPES = { Float32Array: [1, 'float32'], Uint8Array: [2, 'uint8'], Int32Array: [6, 'int32'] };
+// A Uint16Array is a float16 tensor everywhere in this file: its elements are the fp16 bit patterns, written as they
+// are. No value ever passes through a Number, which could change a NaN's payload or signalling bit.
+const TYPES = { Float32Array: [1, 'float32'], Uint8Array: [2, 'uint8'], Int32Array: [6, 'int32'], Uint16Array: [10, 'float16'] };
 
 const varint = (n) => {
   const out = [];
@@ -62,6 +64,8 @@ export function random(seed) {
     // In [-1, 1), each one exact in float32.
     floats: (n) => Float32Array.from({ length: n }, () => (next() >>> 8) / 8388608 - 1),
     bytes: (n, below = 256) => Uint8Array.from({ length: n }, () => next() % below),
+    // Finite fp16 patterns (exponent below 31), either sign.
+    halves: (n) => Uint16Array.from({ length: n }, () => (next() % 0x7c00) | (next() & 0x8000)),
   };
 }
 
@@ -69,6 +73,36 @@ export function random(seed) {
 export const setBits = (floats, i, u) => {
   new Uint32Array(floats.buffer, floats.byteOffset, floats.length)[i] = u;
 };
+
+// The float32 bits of the fp16 pattern `x`, as ONNX Runtime's MLFloat16::ToFloat gives them, in integers only: the
+// exponent rebiased, a subnormal normalized, and an infinity or NaN kept with its payload shifted left by 13 and its
+// quiet bit as it was.
+export function widen(x) {
+  const sign = (x & 0x8000) << 16;
+  const em = x & 0x7fff;
+  let bits;
+  if (em >= 0x7c00) bits = 0x7f800000 | ((em & 0x3ff) << 13);
+  else if (em >= 0x400) bits = (em << 13) + 0x38000000;
+  else if (em === 0) bits = 0;
+  else {
+    let m = em;
+    let e = 113; // the exponent of 2^-14, the smallest normal fp16
+    while (!(m & 0x400)) {
+      m <<= 1;
+      e--;
+    }
+    bits = (e << 23) | ((m & 0x3ff) << 13);
+  }
+  return (sign | bits) >>> 0;
+}
+
+// The float32 table holding widen() of each pattern of an fp16 table, written into its bits.
+export function widenTable(halves) {
+  const out = new Float32Array(halves.length);
+  const bits = new Uint32Array(out.buffer);
+  for (let i = 0; i < halves.length; i++) bits[i] = widen(halves[i]);
+  return out;
+}
 
 // A set's vectors in `dir`: per vector, the model the engine runs and the one stock runs (the same one unless
 // `reference` is given), their input files, and vectors.json, which tools/exact.mjs reads.
