@@ -21,8 +21,17 @@ const withGlobal = async (name, value, fn) => {
   }
 };
 
-test('relaxed on x86 when the probe validates', async () => {
-  const r = await pick(BASE, { validate: valid, architecture: x86 });
+test('simd by default on every processor', async () => {
+  assert.equal((await pick(BASE)).variant, 'simd');
+  for (const architecture of [x86, arm]) {
+    for (const opts of [{}, { relaxed: false }, { allowRelaxedOffX86: true }]) {
+      assert.equal((await pick(BASE, { validate: valid, architecture, ...opts })).variant, 'simd');
+    }
+  }
+});
+
+test('relaxed on x86 when asked for and the probe validates', async () => {
+  const r = await pick(BASE, { relaxed: true, validate: valid, architecture: x86 });
   assert.equal(r.variant, 'relaxed');
   assert.ok(r.wasmPaths.wasm.endsWith('wasm-relaxed/ort-wasm-relaxedsimd-threaded.wasm'));
   assert.ok(r.wasmPaths.mjs.endsWith('wasm-relaxed/ort-wasm-relaxedsimd-threaded.mjs'));
@@ -30,26 +39,26 @@ test('relaxed on x86 when the probe validates', async () => {
 
 test('the probe is a relaxed SIMD module', async () => {
   let seen;
-  await pick(BASE, { validate: (bytes) => ((seen = bytes), true), architecture: x86 });
+  await pick(BASE, { relaxed: true, validate: (bytes) => ((seen = bytes), true), architecture: x86 });
   assert.ok(seen instanceof Uint8Array);
   assert.deepEqual([...seen.subarray(0, 4)], [0, 97, 115, 109]);
   assert.equal(seen.length, 40);
 });
 
 test('simd when the probe does not validate', async () => {
-  const r = await pick(BASE, { validate: invalid, architecture: x86 });
+  const r = await pick(BASE, { relaxed: true, validate: invalid, architecture: x86 });
   assert.equal(r.variant, 'simd');
   assert.ok(r.wasmPaths.wasm.endsWith('wasm-simd/ort-wasm-simd-threaded.wasm'));
   assert.ok(r.wasmPaths.mjs.endsWith('wasm-simd/ort-wasm-simd-threaded.mjs'));
 });
 
-test('simd on arm even when the probe validates', async () => {
-  assert.equal((await pick(BASE, { validate: valid, architecture: arm })).variant, 'simd');
+test('simd on arm even when relaxed is asked for and the probe validates', async () => {
+  assert.equal((await pick(BASE, { relaxed: true, validate: valid, architecture: arm })).variant, 'simd');
 });
 
 test('relaxed on arm only with allowRelaxedOffX86', async () => {
-  assert.equal((await pick(BASE, { validate: valid, architecture: arm, allowRelaxedOffX86: true })).variant, 'relaxed');
-  assert.equal((await pick(BASE, { validate: invalid, architecture: arm, allowRelaxedOffX86: true })).variant, 'simd');
+  assert.equal((await pick(BASE, { relaxed: true, validate: valid, architecture: arm, allowRelaxedOffX86: true })).variant, 'relaxed');
+  assert.equal((await pick(BASE, { relaxed: true, validate: invalid, architecture: arm, allowRelaxedOffX86: true })).variant, 'simd');
 });
 
 test('simd when the architecture cannot be read', async () => {
@@ -63,38 +72,38 @@ test('simd when the architecture cannot be read', async () => {
     },
   ];
   for (const architecture of unreadable) {
-    assert.equal((await pick(BASE, { validate: valid, architecture })).variant, 'simd');
+    assert.equal((await pick(BASE, { relaxed: true, validate: valid, architecture })).variant, 'simd');
   }
   await withGlobal('navigator', {}, async () => {
-    assert.equal((await pick(BASE, { validate: valid })).variant, 'simd');
+    assert.equal((await pick(BASE, { relaxed: true, validate: valid })).variant, 'simd');
   });
   const uaData = { getHighEntropyValues: async () => ({ architecture: 'x86' }) };
   await withGlobal('navigator', { userAgentData: uaData }, async () => {
-    assert.equal((await pick(BASE, { validate: valid })).variant, 'relaxed');
+    assert.equal((await pick(BASE, { relaxed: true, validate: valid })).variant, 'relaxed');
   });
 });
 
 test('simd after a recorded relaxed failure', async () => {
-  const r = await pick(BASE, { validate: valid, architecture: x86, relaxedFailed: true });
+  const r = await pick(BASE, { relaxed: true, validate: valid, architecture: x86, relaxedFailed: true });
   assert.equal(r.variant, 'simd');
 });
 
 test('simd when WebAssembly or navigator is absent', async () => {
   await withGlobal('WebAssembly', undefined, async () => {
-    assert.equal((await pick(BASE, { architecture: x86 })).variant, 'simd');
+    assert.equal((await pick(BASE, { relaxed: true, architecture: x86 })).variant, 'simd');
   });
   await withGlobal('navigator', undefined, async () => {
-    assert.equal((await pick(BASE, { validate: valid })).variant, 'simd');
+    assert.equal((await pick(BASE, { relaxed: true, validate: valid })).variant, 'simd');
   });
   const throwing = () => {
     throw new Error('no WebAssembly');
   };
-  assert.equal((await pick(BASE, { validate: throwing, architecture: x86 })).variant, 'simd');
-  assert.equal((await pick(BASE, { validate: () => 1, architecture: x86 })).variant, 'simd');
+  assert.equal((await pick(BASE, { relaxed: true, validate: throwing, architecture: x86 })).variant, 'simd');
+  assert.equal((await pick(BASE, { relaxed: true, validate: () => 1, architecture: x86 })).variant, 'simd');
 });
 
 test('a base without a trailing slash gives the same URLs', async () => {
-  for (const opts of [{ validate: valid, architecture: x86 }, { validate: invalid }]) {
+  for (const opts of [{ relaxed: true, validate: valid, architecture: x86 }, { validate: invalid }]) {
     assert.deepEqual(await pick(`${BASE}/`, opts), await pick(BASE, opts));
   }
   const r = await pick('engine', { validate: invalid });
@@ -110,7 +119,7 @@ test('a base that is not a non-empty string is refused', async () => {
 test('the file names are the target\'s', async () => {
   const name = (path) => path.split('/').pop();
   const simd = (await pick(BASE, { validate: invalid })).wasmPaths;
-  const relaxed = (await pick(BASE, { validate: valid, architecture: x86 })).wasmPaths;
+  const relaxed = (await pick(BASE, { relaxed: true, validate: valid, architecture: x86 })).wasmPaths;
   for (const file of readdirSync(new URL('../targets/', import.meta.url))) {
     const { files, relaxedFiles } = loadTarget(file.replace(/\.json$/, '')).flavours.wasm;
     assert.deepEqual({ mjs: name(simd.mjs), wasm: name(simd.wasm) }, files);

@@ -13,6 +13,7 @@ const architecture = async () =>
   (await globalThis.navigator.userAgentData.getHighEntropyValues(['architecture'])).architecture;
 
 async function relaxed(opts) {
+  if (!opts.relaxed) return false;
   try {
     if (opts.relaxedFailed || (opts.validate ?? validate)(PROBE) !== true) return false;
     return Boolean(opts.allowRelaxedOffX86) || (await (opts.architecture ?? architecture)()) === 'x86';
