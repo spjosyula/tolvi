@@ -13,7 +13,7 @@ The stock graph each operator equals is in the set's `set.json`.
 
 ## What exact means
 
-Every output element has the same 32 bits as stock gives. The one exception: a NaN may differ in payload or sign. It is checked three ways:
+Each build, simd or relaxed SIMD, gives every output element the same 32 bits as the same build of stock on the same machine. The one exception: a NaN may differ in payload or sign. It is checked three ways:
 
 1. Arithmetic: each set's C++ test compares its code with MLAS, ONNX Runtime's math library, bit for bit.
 2. Sessions: `tools/exact.mjs` runs each set's models on stock and on the engine at 1, 4 and 6 threads and requires the same output bytes.
@@ -35,7 +35,9 @@ Builds land in `dist/1.31.1/`.
 
 ## Use
 
-A build gives two folders for `onnxruntime-web` 1.31.1, `wasm-simd/` and `wasm-relaxed/` (relaxed SIMD). Choose with `pick()`. It returns simd unless the browser supports relaxed SIMD and can report an x86 processor, as the relaxed build's output is checked on x86 only:
+A build gives two folders for `onnxruntime-web` 1.31.1, `wasm-simd/` and `wasm-relaxed/` (relaxed SIMD). The two can give different output bits. In the relaxed build the compiler fuses multiply-adds, which round once instead of twice on processors that have the instruction, so its output can also differ from npm's default files and between processors.
+
+Choose with `pick()`. It returns simd unless you pass `{ relaxed: true }`. Even then it returns simd unless the browser supports relaxed SIMD and can report an x86 processor, as the relaxed build's output is checked on x86 only:
 
 ```js
 import { pick } from './src/pick.mjs';
