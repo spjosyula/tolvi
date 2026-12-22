@@ -12,11 +12,11 @@
   "engine": {
     "wasm-simd": {
       "ort-wasm-simd-threaded.mjs": "c26a1f9713067548a59f71f8d17ad5ad1be2e6ab4493b5e379be9ad648c74d5d",
-      "ort-wasm-simd-threaded.wasm": "971a88cb356920436ce24512b3160b7150cbd91a202f70bd0728d4f7342963bd"
+      "ort-wasm-simd-threaded.wasm": "916cc29a4a8099310a1a97a5b46b69b6002bfac1d1214128a036241d200868ed"
     },
     "wasm-relaxed": {
       "ort-wasm-relaxedsimd-threaded.mjs": "547dce8bcaf50ef71843668a3a258e7d49fb0759fb35a69bcfabe48c1ca72851",
-      "ort-wasm-relaxedsimd-threaded.wasm": "286b4415eb96ce13c7377d2162ee9b71e2a33ede80344acdfd4ff50f37118524"
+      "ort-wasm-relaxedsimd-threaded.wasm": "a8c4d70a72f9c9d8cc78e3990994e47286f96362b2377f9261cdb30d4ec60884"
     }
   }
 }
