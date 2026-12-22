@@ -10,6 +10,7 @@
 #include "contrib_ops/cpu/quantization/q4_math.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -68,10 +69,19 @@ struct Case {
   std::vector<float> a, scales, bias;
   std::vector<uint8_t> b;
   std::vector<float> dq;  // stock's K x N float buffer ([N][K])
+  std::vector<uint8_t> zp;  // zero points, two per byte; empty for none
+  const uint8_t* ZeroPoints() const { return zp.empty() ? nullptr : zp.data(); }
 };
 
-Case Make(size_t M, size_t N, size_t K, bool zero_row) {
-  Case c{M, N, K, {}, {}, {}, {}, {}};
+void Dequantize(Case& c) {
+  c.dq.resize(c.N * c.K);
+  MlasDequantizeBlockwise<float, 4>(c.dq.data(), c.b.data(), c.scales.data(), c.ZeroPoints(), 32, true,
+                                    static_cast<int>(c.K), static_cast<int>(c.N), nullptr);
+}
+
+Case Make(size_t M, size_t N, size_t K, bool zero_row, bool zero_points = false) {
+  const size_t zp_bytes = (K / 32 + 1) / 2;  // per column
+  Case c{M, N, K, {}, {}, {}, {}, {}, {}};
   c.a.resize(M * K);
   c.b.resize(N * K / 2);
   c.scales.resize(N * K / 32);
@@ -80,16 +90,20 @@ Case Make(size_t M, size_t N, size_t K, bool zero_row) {
   for (auto& x : c.b) x = static_cast<uint8_t>(Next());
   for (auto& x : c.scales) x = Scale();
   for (auto& x : c.bias) x = Value();
+  if (zero_points) {
+    c.zp.resize(N * zp_bytes);
+    for (auto& x : c.zp) x = static_cast<uint8_t>(Next());
+  }
   if (zero_row) {  // row 0 all +0, every third column all-negative weights: each product there is -0
     for (size_t k = 0; k < K; ++k) c.a[k] = 0.0f;
     for (size_t j = 0; j < N; j += 3) {
       for (size_t i = 0; i < K / 2; ++i) c.b[j * K / 2 + i] &= 0x77;  // both nibbles <= 7: q - 8 < 0
       for (size_t i = 0; i < K / 32; ++i) c.scales[j * K / 32 + i] = std::fabs(c.scales[j * K / 32 + i]) + 0.5f;
+      if (zero_points)
+        for (size_t i = 0; i < zp_bytes; ++i) c.zp[j * zp_bytes + i] |= 0x88;  // both zero points >= 8: q - zp < 0
     }
   }
-  c.dq.resize(N * K);
-  MlasDequantizeBlockwise<float, 4>(c.dq.data(), c.b.data(), c.scales.data(), nullptr, 32, true,
-                                    static_cast<int>(K), static_cast<int>(N), nullptr);
+  Dequantize(c);
   return c;
 }
 
@@ -139,8 +153,8 @@ enum class Variant { Right, KBlock256, BiasLast };
 void Ours(const Case& c, bool bias, size_t n0, size_t count, float* Y, std::vector<float>& tile, Variant v) {
   const size_t sk = v == Variant::KBlock256 ? 256 : q4_math::StrideKFor(count, c.K);
   const bool bias_first = bias && v != Variant::BiasLast;
-  q4_math::Range(c.a.data(), c.b.data(), c.scales.data(), bias_first ? c.bias.data() : nullptr, Y, c.M, c.N, c.K, n0,
-               count, sk, tile.data());
+  q4_math::Range(c.a.data(), c.b.data(), c.scales.data(), c.ZeroPoints(), bias_first ? c.bias.data() : nullptr, Y,
+                 c.M, c.N, c.K, n0, count, sk, tile.data());
   if (bias && v == Variant::BiasLast)
     for (size_t m = 0; m < c.M; ++m)
       for (size_t j = n0; j < n0 + count; ++j) Y[m * c.N + j] = Y[m * c.N + j] + c.bias[j];
@@ -170,8 +184,8 @@ size_t Diffs(const std::vector<float>& x, const std::vector<float>& y) {
 int checks = 0, failures = 0;
 
 // Every thread count's split, with and without bias: ours must equal stock in every bit.
-void Check(size_t M, size_t N, size_t K, bool zero_row = false) {
-  const Case c = Make(M, N, K, zero_row);
+void Check(size_t M, size_t N, size_t K, bool zero_row = false, bool zero_points = false) {
+  const Case c = Make(M, N, K, zero_row, zero_points);
   std::vector<float> tile(q4_math::kMaxStrideK * q4_math::kTile);
   for (bool bias : {false, true})
     for (size_t T : {1, 2, 3, 4, 5, 6, 7, 8, 16, 24}) {
@@ -184,8 +198,8 @@ void Check(size_t M, size_t N, size_t K, bool zero_row = false) {
       const size_t d = Diffs(ref, got);
       if (d) {
         ++failures;
-        std::printf("FAIL M=%zu N=%zu K=%zu T=%zu bias=%d zero_row=%d: %zu of %zu values differ\n", M, N, K, T, bias,
-                    zero_row, d, M * N);
+        std::printf("FAIL M=%zu N=%zu K=%zu T=%zu bias=%d zero_row=%d zero_points=%d: %zu of %zu values differ\n", M, N,
+                    K, T, bias, zero_row, zero_points, d, M * N);
       }
     }
 }
@@ -203,6 +217,186 @@ void MustFail(const char* name, size_t M, size_t N, size_t K, bool bias, bool ze
   ++checks;
   if (d == 0) ++failures;
   std::printf("%s wrong version '%s': %zu of %zu values differ\n", d ? "ok" : "FAIL (not caught)", name, d, M * N);
+}
+
+// The weights alone, UnpackTileZp against MlasDequantizeBlockwise, on tables that put every weight against every zero
+// point at every position a vector lane depends on.
+constexpr size_t kColumns = 48;                  // three tiles: j0 = 0, 16, 32
+constexpr size_t kSeen = 16 * 16 * 32 * 16 * 2;  // (q, zp, k % 32, j % 16, b % 2)
+constexpr uint32_t kUnwritten = 0xdeadbeefu;     // a finite float no table holds
+
+uint32_t Bits(float x) {
+  uint32_t u;
+  std::memcpy(&u, &x, 4);
+  return u;
+}
+bool SameOrBothNaN(float x, float y) { return Bits(x) == Bits(y) || (std::isnan(x) && std::isnan(y)); }
+
+int TableWeight(size_t k, size_t j, size_t r) { return (k + 7 * (k / 16) + 5 * j + 3 * (j / 16) + r) % 16; }
+int TableZeroPoint(size_t j, size_t b, size_t s) { return (b / 2 + 5 * (b % 2) + j + 3 * (j / 16) + s) % 16; }
+int EqualNibbles(size_t j, size_t b) { return (b / 2 + j + 3 * (j / 16)) % 16; }
+uint32_t TableScale(size_t i) { return Bits(0.1f * (1.0f + static_cast<float>(i) / 8192.0f)); }  // each block its own
+
+// Weights rotated by `r`, zero points zero_point(j, b), the bits of block i's scale from scale(i).
+template <class ZeroPointOf, class ScaleOf>
+Case Table(size_t K, size_t r, ZeroPointOf zero_point, ScaleOf scale) {
+  const size_t blocks = K / 32;
+  Case c{0, kColumns, K, {}, {}, {}, {}, {}, {}};
+  for (size_t j = 0; j < kColumns; ++j) {
+    for (size_t k = 0; k < K; k += 2)
+      c.b.push_back(static_cast<uint8_t>(TableWeight(k, j, r) | TableWeight(k + 1, j, r) << 4));
+    for (size_t b = 0; b < blocks; b += 2) {
+      const int low = zero_point(j, b), high = b + 1 < blocks ? zero_point(j, b + 1) : low ^ 15;  // ^ 15: never read
+      c.zp.push_back(static_cast<uint8_t>(low | high << 4));
+    }
+  }
+  c.scales.resize(kColumns * blocks);
+  for (size_t i = 0; i < c.scales.size(); ++i) {
+    const uint32_t u = scale(i);
+    std::memcpy(&c.scales[i], &u, 4);
+  }
+  Dequantize(c);
+  return c;
+}
+
+// Every tile of a table, in K blocks of 128 and in one of K. Counts wrong values and changed words after the tile;
+// compared(j, k) is called for each value.
+template <class Compared>
+size_t TableDiffs(const Case& c, Compared compared) {
+  std::vector<float> tile(c.K * 16 + 16);
+  float unwritten;
+  std::memcpy(&unwritten, &kUnwritten, 4);
+  size_t bad = 0;
+  for (size_t split : {size_t(128), c.K})
+    for (size_t j0 = 0; j0 < c.N; j0 += 16)
+      for (size_t k0 = 0; k0 < c.K; k0 += split) {
+        const size_t k1 = std::min(c.K, k0 + split), used = (k1 - k0) * 16;
+        std::fill(tile.begin(), tile.end(), unwritten);
+        q4_math::UnpackTileZp(c.b.data(), c.scales.data(), c.zp.data(), c.K, j0, k0, k1, tile.data());
+        for (size_t k = k0; k < k1; ++k)
+          for (size_t i = 0; i < 16; ++i) {
+            bad += !SameOrBothNaN(tile[(k - k0) * 16 + i], c.dq[(j0 + i) * c.K + k]);
+            compared(j0 + i, k);
+          }
+        for (size_t i = used; i < used + 16; ++i) bad += Bits(tile[i]) != kUnwritten;
+      }
+  return bad;
+}
+
+void Report(bool ok, const char* name, size_t K, size_t n, const char* what) {
+  ++checks;
+  failures += !ok;
+  std::printf("%s weights K=%zu %s: %zu %s\n", ok ? "ok" : "FAIL", K, name, n, what);
+}
+
+void CheckSweep(size_t K) {
+  const size_t blocks = K / 32, shifts = blocks == 32 ? 1 : 16;  // 32 blocks already hold every zero point
+  std::vector<uint8_t> seen[3];
+  for (auto& x : seen) x.resize(kSeen);
+  size_t bad = 0;
+  for (size_t s = 0; s < shifts; ++s)
+    for (size_t r = 0; r < 16; ++r) {
+      const Case c = Table(K, r, [&](size_t j, size_t b) { return TableZeroPoint(j, b, s); }, TableScale);
+      bad += TableDiffs(c, [&](size_t j, size_t k) {
+        const size_t b = k / 32;
+        seen[j / 16][(((TableWeight(k, j, r) * 16 + TableZeroPoint(j, b, s)) * 32 + k % 32) * 16 + j % 16) * 2 + b % 2] = 1;
+      });
+    }
+  Report(bad == 0, "every zero point", K, bad, "differ");
+  size_t least = kSeen;
+  for (auto& x : seen) least = std::min(least, static_cast<size_t>(std::count(x.begin(), x.end(), 1)));
+  Report(least == (blocks == 1 ? kSeen / 2 : kSeen), "coverage", K, least, "combinations in each tile");
+}
+
+// All 16 rotations of the weights, as one check.
+template <class ZeroPointOf, class ScaleOf>
+void CheckTable(const char* name, size_t K, ZeroPointOf zero_point, ScaleOf scale) {
+  size_t bad = 0;
+  for (size_t r = 0; r < 16; ++r) bad += TableDiffs(Table(K, r, zero_point, scale), [](size_t, size_t) {});
+  Report(bad == 0, name, K, bad, "differ");
+}
+
+void CheckSpecialScales() {
+  const uint32_t limit = Bits(FLT_MAX / 15);  // about where 15 * scale overflows
+  const uint32_t scales[] = {
+      0x00000000, 0x80000000,                  // zero
+      Bits(1.0f), Bits(-1.0f), Bits(0.1f), Bits(-0.1f),
+      Bits(FLT_MIN), Bits(-FLT_MIN),
+      0x00000001, 0x80000001, 0x00400000, 0x80400000,  // subnormal: the smallest, and one in the middle
+      Bits(FLT_MAX), Bits(-FLT_MAX), limit - 1, limit, limit + 1,
+      0x7f800000, 0xff800000,                  // infinity
+      0x7fc00000, 0xffc00000, 0x7f800001,      // NaN: quiet of both signs, signalling
+  };
+  for (uint32_t u : scales) {
+    char name[32];
+    std::snprintf(name, sizeof(name), "scale 0x%08x", static_cast<unsigned>(u));
+    CheckTable(name, 1024, [](size_t j, size_t b) { return TableZeroPoint(j, b, 0); }, [u](size_t) { return u; });
+  }
+}
+
+// With every zero point 8, UnpackTileZp must equal UnpackTile.
+void CheckAllEight(size_t K) {
+  size_t bad = 0;
+  for (size_t r = 0; r < 16; ++r) {
+    const Case c = Table(K, r, [](size_t, size_t) { return 8; }, TableScale);
+    std::vector<float> with(K * 16), without(K * 16);
+    for (size_t j0 = 0; j0 < c.N; j0 += 16) {
+      q4_math::UnpackTileZp(c.b.data(), c.scales.data(), c.zp.data(), K, j0, 0, K, with.data());
+      q4_math::UnpackTile(c.b.data(), c.scales.data(), K, j0, 0, K, without.data());
+      bad += Diffs(with, without);
+    }
+  }
+  Report(bad == 0, "every zero point 8, against UnpackTile", K, bad, "differ");
+}
+
+// Wrong readings of the zero points, as scalar copies: each must give wrong weights in every tile.
+template <class Wrong>
+void ZeroPointMustFail(const char* name, Wrong wrong) {
+  constexpr size_t K = 160, blocks = K / 32;
+  size_t n[3] = {};  // blocks with a wrong weight, per tile
+  for (size_t s = 0; s < 16; ++s) {
+    const Case c = Table(K, 0, [&](size_t j, size_t b) { return TableZeroPoint(j, b, s); }, TableScale);
+    for (size_t j = 0; j < c.N; ++j)
+      for (size_t b = 0; b < blocks; ++b) {
+        bool differs = false;
+        for (size_t k = b * 32; k < (b + 1) * 32; ++k) {
+          const float w = static_cast<float>(TableWeight(k, j, 0) - wrong(c.zp.data(), blocks, j, b)) * c.scales[j * blocks + b];
+          differs |= Bits(w) != Bits(c.dq[j * K + k]);
+        }
+        n[j / 16] += differs;
+      }
+  }
+  const bool ok = n[0] && n[1] && n[2];
+  ++checks;
+  failures += !ok;
+  std::printf("%s wrong version '%s': %zu, %zu and %zu of 1280 blocks differ, per tile\n", ok ? "ok" : "FAIL (not caught)",
+              name, n[0], n[1], n[2]);
+}
+
+// Three roundings instead of one. Kept from fusing into a multiply-add, so both builds give the same count.
+float Folded(float q, float zp, float scale) {
+#pragma clang fp contract(off)
+  const float a = q * scale;
+  const float b = zp * scale;
+  return a - b;
+}
+
+void FoldedMustFail() {
+  bool differs[256] = {};
+  for (size_t r = 0; r < 16; ++r) {
+    const Case c = Table(1024, r, [](size_t j, size_t b) { return TableZeroPoint(j, b, 0); }, [](size_t) { return Bits(0.1f); });
+    for (size_t j = 0; j < c.N; ++j)
+      for (size_t k = 0; k < c.K; ++k) {
+        const int q = TableWeight(k, j, r), zp = TableZeroPoint(j, k / 32, 0);
+        const float w = Folded(static_cast<float>(q), static_cast<float>(zp), 0.1f);
+        differs[q * 16 + zp] |= Bits(w) != Bits(c.dq[j * c.K + k]);
+      }
+  }
+  const auto n = std::count(differs, differs + 256, true);
+  ++checks;
+  failures += n != 120;
+  std::printf("%s wrong version 'q * scale - zp * scale': %d of 256 pairs differ, 120 expected\n", n == 120 ? "ok" : "FAIL",
+              static_cast<int>(n));
 }
 
 }  // namespace
@@ -242,6 +436,31 @@ int main() {
   MustFail("K block 256", 1, 512, 512, false, false, Variant::KBlock256);
   MustFail("bias added last", 1, 512, 512, true, false, Variant::BiasLast);
   MustFail("sum started at -0 (scalar mirror)", 1, 512, 512, false, true, Variant::Right);
+
+  // With zero points. After everything above, which keeps its data: all cases draw from one random stream.
+  for (auto& s : shapes)
+    for (size_t M : {1, 2, 3, 4, 5, 7, 16})
+      if (s[0] > M) Check(M, s[0], s[1], false, true);
+  Check(1, 512, 512, true, true);
+  Check(3, 2048, 512, true, true);
+  for (size_t K : {1024, 2048})  // K blocks of 1024: one, and two
+    for (size_t M : {1, 2, 3, 4, 5, 7})
+      for (bool zero_points : {false, true}) Check(M, 16, K, false, zero_points);
+  for (size_t K : {1024, 32, 96, 160}) CheckSweep(K);
+  CheckTable("equal zero points in each byte", 1024, EqualNibbles, TableScale);
+  CheckSpecialScales();
+  CheckTable("random scale bits", 1024, [](size_t j, size_t b) { return TableZeroPoint(j, b, 0); }, [](size_t) { return Next(); });
+  CheckAllEight(160);
+  ZeroPointMustFail("zero points of a byte swapped", [](const uint8_t* zp, size_t blocks, size_t j, size_t b) {
+    const int pair = zp[j * ((blocks + 1) / 2) + b / 2];
+    return (b & 1) ? pair & 0x0f : pair >> 4;
+  });
+  ZeroPointMustFail("zero points ignored", [](const uint8_t*, size_t, size_t, size_t) { return 8; });
+  ZeroPointMustFail("columns blocks / 2 bytes apart", [](const uint8_t* zp, size_t blocks, size_t j, size_t b) {
+    const int pair = zp[j * (blocks / 2) + b / 2];
+    return (b & 1) ? pair >> 4 : pair & 0x0f;
+  });
+  FoldedMustFail();
   std::printf("checks: %d, failures: %d\n", checks, failures);
   std::printf(failures ? "FAIL\n" : "PASS\n");
   return failures ? 1 : 0;
