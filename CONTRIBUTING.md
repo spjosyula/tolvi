@@ -22,7 +22,7 @@ sets/q4-matmul/
 An exact set must ship:
 
 - a C++ test that compares its arithmetic with MLAS bit for bit, and reports a deliberately wrong version as different;
-- a model generator whose models run on stock and on the engine, with one control model that must differ.
+- a model generator whose models run on stock and on the engine, with at least one control model that must differ.
 
 ## Adding a set
 
