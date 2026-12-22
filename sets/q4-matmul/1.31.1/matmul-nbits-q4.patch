@@ -28,8 +28,8 @@ index 110acc1..9c69dd1 100644
 +  // a time into a small tile instead, and run MLAS's arithmetic in MLAS's order on it, with MLAS's thread split and
 +  // K blocks: the same bits (q4_math.h says how). Anything else takes the unchanged path.
 +  if (batch_count == 1 && nbits_ == 4 && block_size_ == q4_math::kQBlock && column_wise_quant_ &&
-+      zero_points == nullptr && reorder_idx == nullptr && lda == K && ldb == K && K == K_ && N == N_ && M >= 1 &&
-+      M <= 16 && N > M && N % q4_math::kTile == 0 && K % q4_math::kQBlock == 0) {
++      (zero_points == nullptr || zero_points->IsDataType<uint8_t>()) && reorder_idx == nullptr && lda == K &&
++      ldb == K && K == K_ && N == N_ && M >= 1 && M <= 16 && N > M && N % q4_math::kTile == 0 && K % q4_math::kQBlock == 0) {
 +#if defined(KERNEL_PROBE)
 +    ORT_THROW("q4 fast path");
 +#endif
@@ -45,8 +45,8 @@ index 110acc1..9c69dd1 100644
 +        thread_pool, static_cast<std::ptrdiff_t>(threads), [&](std::ptrdiff_t t) {
 +          size_t n0, count_n;
 +          q4_math::ColumnsOf(static_cast<size_t>(t), threads, N, &n0, &count_n);
-+          q4_math::Range(a_rows, b_data, scales_data, bias_data, y_rows, M, N, K, n0, count_n,
-+                         q4_math::StrideKFor(count_n, K), tile_base + static_cast<size_t>(t) * tile_floats);
++          q4_math::Range(a_rows, b_data, scales_data, static_cast<const uint8_t*>(zero_points_data), bias_data,
++                         y_rows, M, N, K, n0, count_n, q4_math::StrideKFor(count_n, K), tile_base + static_cast<size_t>(t) * tile_floats);
 +        });
 +    return Status::OK();
 +  }

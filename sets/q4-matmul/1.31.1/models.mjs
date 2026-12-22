@@ -23,7 +23,7 @@ function pack(q, N, K, bits, block) {
 // Reverses each row of `cols` values.
 const reverse = (x, cols) => x.map((_, i) => x[i - (i % cols) + cols - 1 - (i % cols)]);
 
-function q4(name, { M, K, N, lead = [M], bits = 4, block = 32, zeroPoints, gIdx, bias, add, special, probe, control }) {
+function q4(name, { M, K, N, lead = [M], bits = 4, block = 32, zeroPoints, gIdx, bias, add, special, infinite, accuracy, probe, control, swapZeroPoints }) {
   const blocks = Math.ceil(K / block), zp = Math.ceil((blocks * bits) / 8);
   const a = r.floats(M * K);
   const q = r.bytes(N * K, 2 ** bits);
@@ -38,28 +38,42 @@ function q4(name, { M, K, N, lead = [M], bits = 4, block = 32, zeroPoints, gIdx,
     setBits(scales, blocks * 20 + 1, 0x7f800000);
     setBits(scales, blocks * 33, 0x7f800001);
   }
+  if (infinite) {
+    // A NaN in row 0 of A, and one infinity alone in row 1 and in row 2 (M = 3), so those rows give infinite outputs.
+    setBits(a, 5, 0x7fc00123);
+    setBits(a, K + 7, 0x7f800000);
+    setBits(a, 2 * K + 200, 0xff800000);
+    setBits(scales, 3, 0x7fc00789);
+    setBits(scales, blocks * 20 + 1, 0x7f800000);
+    setBits(scales, blocks * 33, 0x7f800001);
+  }
+  // `zeroPoints`: true (uint8), '1d' (uint8 in one dimension), 'input' (uint8, a graph input) or 'float'.
+  const Z = zeroPoints && (zeroPoints === 'float' ? [r.floats(N * blocks), [N, blocks]] : [r.bytes(N * zp), zeroPoints === '1d' ? [N * zp] : [N, zp]]);
   const extra = {
-    ...(zeroPoints && { Z: [r.bytes(N * zp), [N, zp]] }),
+    ...(Z && zeroPoints !== 'input' && { Z }),
     ...(gIdx && { G: [Int32Array.from({ length: K }, (_, k) => Math.floor(k / block)), [K]] }),
     ...((bias || add) && { C: [r.floats(N), [N]] }),
   };
   const inputs = ['A', 'B', 'S', zeroPoints ? 'Z' : '', gIdx ? 'G' : '', bias ? 'C' : ''];
   while (!inputs.at(-1)) inputs.pop();
-  const attrs = { K, N, bits, block_size: block };
+  const attrs = { K, N, bits, block_size: block, ...(accuracy && { accuracy_level: accuracy }) };
   // With `add`, the Level 2 MatMulNBitsFusion makes C the bias input of MatMulNBits.
   const nodes = add
     ? [{ op: 'MatMulNBits', domain: 'com.microsoft', inputs, outputs: ['T'], attrs }, { op: 'Add', inputs: ['T', 'C'] }]
     : [{ op: 'MatMulNBits', domain: 'com.microsoft', inputs, attrs }];
-  const graph = (a, q, scales) => ({
+  const graph = (a, q, scales, extra) => ({
     nodes,
-    inputs: { A: [a, [...lead, K]] },
+    inputs: { A: [a, [...lead, K]], ...(zeroPoints === 'input' && { Z }) },
     initializers: { B: [pack(q, N, K, bits, block), [N, blocks, (block * bits) / 8]], S: [scales, [N, blocks]], ...extra },
     output: [...lead, N],
   });
   // The control's reference sums the same products in the opposite order of k: A, the weights and the scales
   // reversed in K (K a multiple of the block).
-  const reference = control && graph(reverse(a, K), reverse(q, K), reverse(scales, blocks));
-  out.add(name, { probe, ...(control && { control: true, reference }), engine: graph(a, q, scales) });
+  // With `swapZeroPoints`, the reference is the same model with the two zero points of every byte swapped.
+  const reference = swapZeroPoints
+    ? graph(a, q, scales, { ...extra, Z: [Z[0].map((b) => (b >> 4) | (b << 4)), Z[1]] })
+    : control && graph(reverse(a, K), reverse(q, K), reverse(scales, blocks), extra);
+  out.add(name, { probe, ...(reference && { control: true, reference }), engine: graph(a, q, scales, extra) });
 }
 
 q4('m1 k512 n2048', { M: 1, K: 512, N: 2048, probe: 'fast' });
@@ -76,8 +90,27 @@ q4('m16 k512 n16', { M: 16, K: 512, N: 16, probe: 'stock' });
 q4('m3 k512 n200', { M: 3, K: 512, N: 200, probe: 'stock' });
 q4('m3 k528 n192', { M: 3, K: 528, N: 192, probe: 'stock' });
 q4('m3 k512 n192 block16', { M: 3, K: 512, N: 192, block: 16, probe: 'stock' });
-q4('m3 k512 n192 zero points', { M: 3, K: 512, N: 192, zeroPoints: true, probe: 'stock' });
+q4('m3 k512 n192 zero points', { M: 3, K: 512, N: 192, zeroPoints: true, probe: 'fast' });
 q4('m3 k512 n192 g_idx', { M: 3, K: 512, N: 192, gIdx: true, probe: 'stock' });
 q4('m3 k512 n192 8 bits', { M: 3, K: 512, N: 192, bits: 8, probe: 'stock' });
 q4('control m3 k512 n192 reversed k', { M: 3, K: 512, N: 192, control: true, probe: 'fast' });
+q4('zp m1 k512 n2048', { M: 1, K: 512, N: 2048, zeroPoints: true, probe: 'fast' });
+q4('zp m1 k1024 n16', { M: 1, K: 1024, N: 16, zeroPoints: true, probe: 'fast' });
+q4('zp m1 k2048 n16', { M: 1, K: 2048, N: 16, zeroPoints: true, probe: 'fast' });
+q4('zp m3 k160 n2048', { M: 3, K: 160, N: 2048, zeroPoints: true, probe: 'fast' });
+q4('zp m16 k2048 n32', { M: 16, K: 2048, N: 32, zeroPoints: true, probe: 'fast' });
+q4('zp m3 k512 n192 bias', { M: 3, K: 512, N: 192, zeroPoints: true, bias: true, probe: 'fast' });
+q4('zp m3 k512 n192 add', { M: 3, K: 512, N: 192, zeroPoints: true, add: true, probe: 'fast' });
+q4('zp m3 k512 n192 infinite rows', { M: 3, K: 512, N: 192, zeroPoints: true, infinite: true, probe: 'fast' });
+q4('zp m3 k512 n192 input', { M: 3, K: 512, N: 192, zeroPoints: 'input', probe: 'fast' });
+q4('zp m3 k512 n192 1d', { M: 3, K: 512, N: 192, zeroPoints: '1d', probe: 'fast' });
+q4('zp m3 k512 n192 accuracy4', { M: 3, K: 512, N: 192, zeroPoints: true, accuracy: 4, probe: 'fast' });
+q4('zp m1 k12288 n32', { M: 1, K: 12288, N: 32, zeroPoints: true, probe: 'fast' });
+q4('zp m1 k64 n65552', { M: 1, K: 64, N: 65552, zeroPoints: true, probe: 'fast' });
+q4('zp m17 k512 n192', { M: 17, K: 512, N: 192, zeroPoints: true, probe: 'stock' });
+q4('zp m3 k512 n192 float', { M: 3, K: 512, N: 192, zeroPoints: 'float', probe: 'stock' });
+q4('zp m3 k512 n192 g_idx', { M: 3, K: 512, N: 192, zeroPoints: true, gIdx: true, probe: 'stock' });
+q4('zp m3 k512 n192 8 bits', { M: 3, K: 512, N: 192, zeroPoints: true, bits: 8, probe: 'stock' });
+q4('zp m3 k512 n192 block16', { M: 3, K: 512, N: 192, zeroPoints: true, block: 16, probe: 'stock' });
+q4('control zp m3 k512 n192 swapped', { M: 3, K: 512, N: 192, zeroPoints: true, swapZeroPoints: true, probe: 'fast' });
 out.done();
