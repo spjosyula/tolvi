@@ -11,12 +11,12 @@
   },
   "engine": {
     "wasm-simd": {
-      "ort-wasm-simd-threaded.mjs": "9eba92354af52c011c499ccfbe3fa30de210a89ab06bacd79d15e0264dbe0ab9",
-      "ort-wasm-simd-threaded.wasm": "f92896630e15907723ef97dcf7b83b6b1c465fd0ed403a884190979e4d91758a"
+      "ort-wasm-simd-threaded.mjs": "c26a1f9713067548a59f71f8d17ad5ad1be2e6ab4493b5e379be9ad648c74d5d",
+      "ort-wasm-simd-threaded.wasm": "971a88cb356920436ce24512b3160b7150cbd91a202f70bd0728d4f7342963bd"
     },
     "wasm-relaxed": {
-      "ort-wasm-relaxedsimd-threaded.mjs": "f2135785d9c4310929fac8ca154421ffaa3fe57f199f6de2fa2adbd7b1be5ca0",
-      "ort-wasm-relaxedsimd-threaded.wasm": "a6dff58eefb8bb10d6edb867d2e1aad97fb63450533ecaa6f5c0677b12477be8"
+      "ort-wasm-relaxedsimd-threaded.mjs": "547dce8bcaf50ef71843668a3a258e7d49fb0759fb35a69bcfabe48c1ca72851",
+      "ort-wasm-relaxedsimd-threaded.wasm": "286b4415eb96ce13c7377d2162ee9b71e2a33ede80344acdfd4ff50f37118524"
     }
   }
 }
