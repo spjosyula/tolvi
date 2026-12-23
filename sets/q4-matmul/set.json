@@ -1,5 +1,5 @@
 {
-  "description": "4-bit MatMulNBits, with uint8 zero points or none, on WebAssembly: unpacks one 16-column tile of weights per K block instead of the whole matrix on every call, with the same float operations in the same order as the stock path",
+  "description": "4-bit and 8-bit MatMulNBits, with uint8 zero points or none, on WebAssembly: unpacks one 16-column tile of weights per K block instead of the whole matrix on every call, with the same float operations in the same order as the stock path",
   "tier": "exact",
   "mirrors": [
     "onnxruntime/contrib_ops/cpu/quantization/matmul_nbits.cc",
