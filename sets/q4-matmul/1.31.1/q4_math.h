@@ -24,6 +24,9 @@
 // So, per element: y = bias, or nothing; for each K block b in rising k: y = block_b (first block, no bias) or
 // block_b + y, where block_b = (+0 + w_k a_k) + w_k+1 a_k+1 ... in rising k. No fused multiply-add anywhere.
 //
+// 8 bits (UnpackTile8, Range8) differ only in the unpack (q4_dq.cpp:624-637): a byte per weight, k of column j at
+// j * K + k; a byte per zero point, column j, block b at zero_points[j * K/32 + b]; zp = kMid = 128 without them.
+//
 // Scope (the caller checks; anything else keeps the stock path): K a multiple of 32, N a multiple of 16, N > M.
 // ThreadsFor, like MLAS, converts M N K / 65536 to a 32-bit integer, which would overflow from M N K = 2^47: with an
 // output that fits in memory (M N below 2^30), only for K of at least 131,072.
@@ -242,6 +245,66 @@ inline void Range(const float* A, const uint8_t* B, const float* scales, const u
         UnpackTileZp(B, scales, zero_points, K, j0, k0, k1, tile);
       else
         UnpackTile(B, scales, K, j0, k0, k1, tile);
+      for (size_t m = 0; m < M; ++m) RowTile(A + m * K + k0, tile, k1 - k0, k0 == 0 && !bias, Y + m * N + j0);
+    }
+  }
+}
+
+// UnpackTile for 8 bits, `zero_points` or nullptr for 128 everywhere: w = float(q - zp) * scale. The sixteen-byte loads
+// at kb = 0, 16, ... end exactly at K, so nothing is read past B.
+inline void UnpackTile8(const uint8_t* B, const float* scales, const uint8_t* zero_points, size_t K, size_t j0,
+                        size_t k0, size_t k1, float* tile) {
+#pragma clang fp contract(off)
+  const size_t row_blocks = K / kQBlock;
+#if defined(__wasm_simd128__)
+  for (size_t g = 0; g < kTile; g += 4) {      // four columns at a time
+    for (size_t kb = k0; kb < k1; kb += 16) {  // sixteen k at a time
+      v128_t w[4][4];                          // w[c][i]: column g + c, k = kb + 4i .. kb + 4i + 3
+      for (size_t c = 0; c < 4; ++c) {
+        const size_t j = j0 + g + c, block = j * row_blocks + kb / kQBlock;
+        const v128_t s = wasm_f32x4_splat(scales[block]);
+        const v128_t z = wasm_i32x4_splat(zero_points ? zero_points[block] : 128);
+        const v128_t q = wasm_v128_load(B + j * K + kb);
+        const v128_t q16a = wasm_u16x8_extend_low_u8x16(q), q16b = wasm_u16x8_extend_high_u8x16(q);
+        const v128_t qi[4] = {wasm_u32x4_extend_low_u16x8(q16a), wasm_u32x4_extend_high_u16x8(q16a),
+                              wasm_u32x4_extend_low_u16x8(q16b), wasm_u32x4_extend_high_u16x8(q16b)};
+        for (size_t i = 0; i < 4; ++i)
+          w[c][i] = wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_i32x4_sub(qi[i], z)), s);
+      }
+      for (size_t i = 0; i < 4; ++i) {  // 4 x 4 transpose: rows k, lanes columns
+        const v128_t t0 = wasm_i32x4_shuffle(w[0][i], w[1][i], 0, 4, 1, 5);
+        const v128_t t1 = wasm_i32x4_shuffle(w[2][i], w[3][i], 0, 4, 1, 5);
+        const v128_t t2 = wasm_i32x4_shuffle(w[0][i], w[1][i], 2, 6, 3, 7);
+        const v128_t t3 = wasm_i32x4_shuffle(w[2][i], w[3][i], 2, 6, 3, 7);
+        float* out = tile + (kb - k0 + 4 * i) * kTile + g;
+        wasm_v128_store(out, wasm_i32x4_shuffle(t0, t1, 0, 1, 4, 5));
+        wasm_v128_store(out + kTile, wasm_i32x4_shuffle(t0, t1, 2, 3, 6, 7));
+        wasm_v128_store(out + 2 * kTile, wasm_i32x4_shuffle(t2, t3, 0, 1, 4, 5));
+        wasm_v128_store(out + 3 * kTile, wasm_i32x4_shuffle(t2, t3, 2, 3, 6, 7));
+      }
+    }
+  }
+#else
+  for (size_t c = 0; c < kTile; ++c) {
+    const size_t j = j0 + c;
+    for (size_t k = k0; k < k1; ++k) {
+      const size_t block = j * row_blocks + k / kQBlock;
+      const int zp = zero_points ? zero_points[block] : 128;
+      tile[(k - k0) * kTile + c] = static_cast<float>(B[j * K + k] - zp) * scales[block];
+    }
+  }
+#endif
+}
+
+// Range for 8 bits.
+inline void Range8(const float* A, const uint8_t* B, const float* scales, const uint8_t* zero_points, const float* bias,
+                   float* Y, size_t M, size_t N, size_t K, size_t n0, size_t count_n, size_t stride_k, float* tile) {
+  if (bias)
+    for (size_t m = 0; m < M; ++m) std::copy(bias + n0, bias + n0 + count_n, Y + m * N + n0);
+  for (size_t j0 = n0; j0 < n0 + count_n; j0 += kTile) {
+    for (size_t k0 = 0; k0 < K; k0 += stride_k) {
+      const size_t k1 = std::min(K, k0 + stride_k);
+      UnpackTile8(B, scales, zero_points, K, j0, k0, k1, tile);
       for (size_t m = 0; m < M; ++m) RowTile(A + m * K + k0, tile, k1 - k0, k0 == 0 && !bias, Y + m * N + j0);
     }
   }
