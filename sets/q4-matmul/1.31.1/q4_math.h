@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sitananda Prasad Josyula
 // Licensed under the MIT License.
 
-// MatMulNBits (4 bits, block 32, uint8 zero points or none) on WebAssembly without the per-call float copy of B.
+// MatMulNBits (4 or 8 bits, block 32, uint8 zero points or none) on WebAssembly without the per-call float copy of B.
 //
 // Y = A * dequant(B)^T (+ bias first), with exactly the float operations, in exactly the order, of what
 // MatMulNBits::ComputeBUnpacked runs on WebAssembly, so every output is the same bits. The order, read from the
