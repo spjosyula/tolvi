@@ -58,6 +58,10 @@ test('a bad call is refused with the usage line', () => {
   }
 });
 
+test('--probe alone asks for the probe build', () => {
+  assert.equal(plan([version, '--probe']).probe, true);
+});
+
 test('--probe with --stock is refused', () => {
   assert.throws(() => plan([version, '--probe', '--stock']), /--probe.*--stock/);
 });
