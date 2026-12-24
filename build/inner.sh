@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Runs inside the build container, started by tools/build.mjs with the repo at /repo and the output folder at /out:
-#   bash /repo/build/inner.sh <target> <flavour> <stock|engine|probe> <clean|keep> <variant>...
-# Sources are at /ort/src/onnxruntime and build trees at /ort/build/<kind>/<flavour>-<variant>, in a Docker volume.
+#   bash /repo/build/inner.sh <target> <flavour> <stock|engine|probe> <clean|keep>
+# Sources are at /ort/src/onnxruntime and build trees at /ort/build/<kind>/<flavour>-simd, in a Docker volume.
 # Both paths are compiled into the engine, so they never change: the same inputs give the same bytes.
-# TESTS lists the sets' C++ tests to run after each variant is built, as paths under /repo/sets (from --tests).
+# TESTS lists the sets' C++ tests to run after the build, as paths under /repo/sets (from --tests).
 set -euo pipefail
 
 target="$1" flavour="$2" kind="$3" clean="$4"
-shift 4
 SRC=/ort/src/onnxruntime
 
 field() { node -p "const t = require('/repo/targets/$target.json'); $1"; }
@@ -57,17 +56,17 @@ source ./emsdk_env.sh >/dev/null
 # A test is compiled with the flags this build tree compiled the kernels with, except the warning flags (the engine
 # build already holds the kernels to those), linked against the tree's own MLAS and run under node.
 failed=0
-run_tests() {  # variant, build tree
+run_tests() {  # build tree
   local cxx=() f t name js
-  for f in $(sed -n 's/^CXX_DEFINES = //p; s/^CXX_FLAGS = //p' "$2/Release/CMakeFiles/onnxruntime_providers.dir/flags.make"); do
+  for f in $(sed -n 's/^CXX_DEFINES = //p; s/^CXX_FLAGS = //p' "$1/Release/CMakeFiles/onnxruntime_providers.dir/flags.make"); do
     [[ "$f" = -W* ]] || cxx+=("$f")
   done
   for t in $TESTS; do
-    name="${t%%/*} $(basename "$t") $1"
-    js="/tmp/tests/$1/${t%.*}.js"
+    name="${t%%/*} $(basename "$t")"
+    js="/tmp/tests/${t%.*}.js"
     mkdir -p "$(dirname "$js")"
     if em++ "${cxx[@]}" -I"$SRC/onnxruntime" -I"$SRC/include/onnxruntime" "/repo/sets/$t" \
-      "$2/Release/libonnxruntime_mlas.a" -o "$js" -sERROR_ON_UNDEFINED_SYMBOLS=0 -sINITIAL_MEMORY=1536MB \
+      "$1/Release/libonnxruntime_mlas.a" -o "$js" -sERROR_ON_UNDEFINED_SYMBOLS=0 -sINITIAL_MEMORY=1536MB \
       -sSTACK_SIZE=1MB -sEXIT_RUNTIME=1 >"$js.log" 2>&1; then
       if node "$js"; then echo "PASS $name"; else echo "FAIL $name"; failed=1; fi
     else
@@ -80,24 +79,22 @@ run_tests() {  # variant, build tree
 
 prefix=""
 [ "$kind" = engine ] || prefix="$kind/"
-for v in "$@"; do
-  extra=() files=files
-  [ "$v" = relaxed ] && extra=("$(field "t.flavours['$flavour'].relaxedFlag")") files=relaxedFiles
-  [ "$kind" = probe ] && extra+=(--cmake_extra_defines CMAKE_CXX_FLAGS=-DKERNEL_PROBE=1)
-  dir="/ort/build/$kind/$flavour-$v"
-  mkdir -p "$dir"
-  echo "=== $kind $flavour-$v start $(date +%T)"
-  (cd "$SRC" && python3 tools/ci_build/build.py "${flags[@]}" "${extra[@]}" \
-    --parallel --allow_running_as_root --build_dir "$dir") >"$dir.log" 2>&1 || {
-    tail -40 "$dir.log"
-    echo "=== $kind $flavour-$v failed; the log is $dir.log in the volume"
-    exit 1
-  }
-  echo "=== $kind $flavour-$v done $(date +%T)"
-  out="/out/$prefix$flavour-$v"
-  rm -rf "$out"
-  mkdir -p "$out"
-  cp "$dir/Release/$(field "t.flavours['$flavour'].$files.mjs")" "$dir/Release/$(field "t.flavours['$flavour'].$files.wasm")" "$out/"
-  [ -z "${TESTS:-}" ] || run_tests "$v" "$dir"
-done
+extra=()
+[ "$kind" = probe ] && extra+=(--cmake_extra_defines CMAKE_CXX_FLAGS=-DKERNEL_PROBE=1)
+name="$flavour-simd"
+dir="/ort/build/$kind/$name"
+mkdir -p "$dir"
+echo "=== $kind $name start $(date +%T)"
+(cd "$SRC" && python3 tools/ci_build/build.py "${flags[@]}" "${extra[@]}" \
+  --parallel --allow_running_as_root --build_dir "$dir") >"$dir.log" 2>&1 || {
+  tail -40 "$dir.log"
+  echo "=== $kind $name failed; the log is $dir.log in the volume"
+  exit 1
+}
+echo "=== $kind $name done $(date +%T)"
+out="/out/$prefix$name"
+rm -rf "$out"
+mkdir -p "$out"
+cp "$dir/Release/$(field "t.flavours['$flavour'].files.mjs")" "$dir/Release/$(field "t.flavours['$flavour'].files.wasm")" "$out/"
+[ -z "${TESTS:-}" ] || run_tests "$dir"
 [ "$failed" = 0 ] || { echo "=== a set's C++ test failed"; exit 1; }

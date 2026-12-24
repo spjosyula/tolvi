@@ -11,8 +11,8 @@
 //   FusedMatMul(transB=1, alpha=1) runs once its B has been pre-packed (MlasGemmPackB(CblasTrans) then MlasGemmBatch
 //   with BIsPacked), where W[i] = ToFloat(h[i]). The cases together hold every fp16 pattern, which is checked.
 // - T3: a wrong widening (subnormals flushed) and a wrong K block must be reported as different: the check can fail.
-// Built with emscripten against an engine build's own libonnxruntime_mlas.a and run under node, once per build (simd,
-// relaxed). Prints PASS or the first difference, and exits 1 if any check fails.
+// Built with emscripten against an engine build's own libonnxruntime_mlas.a and run under node.
+// Prints PASS or the first difference, and exits 1 if any check fails.
 #include "core/session/onnxruntime_float16.h"
 #include "core/mlas/inc/mlas.h"
 #include "contrib_ops/cpu/lm_head_f16_math.h"
@@ -29,7 +29,7 @@
 #include <vector>
 
 #if !defined(__wasm_simd128__)
-#error "both engine builds compile with SIMD, so the SIMD widening must be tested"
+#error "the engine build compiles with SIMD, so the SIMD widening must be tested"
 #endif
 #include <wasm_simd128.h>
 

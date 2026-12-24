@@ -37,16 +37,14 @@ test('a missing file fails the check', () => {
 });
 
 test('a folder with no pins fails the check', () => {
-  const { dir, pins } = fixture();
-  assert.throws(() => checkPins(dir, { ...pins, 'wasm-relaxed': undefined }), /wasm-relaxed.*not pinned/);
+  const { dir } = fixture();
+  assert.throws(() => checkPins(dir, { 'wasm-simd': undefined }), /wasm-simd.*not pinned/);
 });
 
 test('the flags are read', () => {
   assert.deepEqual(plan([version, '--stock']), {
-    target: version, stock: true, variants: ['simd', 'relaxed'], clean: false, check: false, pin: false, tests: false, probe: false,
+    target: version, stock: true, clean: false, check: false, pin: false, tests: false, probe: false,
   });
-  assert.deepEqual(plan([version, '--variant', 'relaxed', '--clean', '--check']).variants, ['relaxed']);
-  assert.deepEqual(plan([version, '--probe']).variants, ['simd']);
   assert.equal(plan([version, '--tests', '--pin']).pin, true);
 });
 
@@ -55,7 +53,7 @@ test('an unknown target is refused before Docker starts', () => {
 });
 
 test('a bad call is refused with the usage line', () => {
-  for (const args of [[], ['--stock'], [version, '--variant'], [version, '--variant', 'fast'], [version, '--quick']]) {
+  for (const args of [[], ['--stock'], [version, '--quick']]) {
     assert.throws(() => plan(args), /^Error: usage: node tools\/build\.mjs/);
   }
 });
