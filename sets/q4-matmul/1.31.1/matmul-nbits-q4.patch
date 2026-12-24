@@ -23,7 +23,7 @@ index 110acc1..9c69dd1 100644
    const size_t ldb = helper.Ldb(true);
 +
 +#if defined(__EMSCRIPTEN__)
-+  // On WebAssembly there is no 4-bit GEMM, so the path below unpacks all of B into a K x N float buffer on every
++  // On WebAssembly there is no 4- or 8-bit GEMM, so the path below unpacks all of B into a K x N float buffer on every
 +  // call and transposes it again inside the GEMM. For the shapes below, unpack each 16-column panel one K block at
 +  // a time into a small tile instead, and run MLAS's arithmetic in MLAS's order on it, with MLAS's thread split and
 +  // K blocks: the same bits (q4_math.h says how). Anything else takes the unchanged path.
