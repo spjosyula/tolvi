@@ -78,7 +78,7 @@ class LmHeadU8 final : public OpKernel {
   int64_t n_ = 0;
 };
 
-ONNX_OPERATOR_KERNEL_EX(LmHeadU8, kMSDomain, 1, kCpuExecutionProvider, KernelDefBuilder(), LmHeadU8);
+ONNX_OPERATOR_KERNEL_EX(LmHeadU8, kTolviDomain, 1, kCpuExecutionProvider, KernelDefBuilder(), LmHeadU8);
 
 }  // namespace contrib
 }  // namespace onnxruntime

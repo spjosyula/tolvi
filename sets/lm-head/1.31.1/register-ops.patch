@@ -1,14 +1,26 @@
+diff --git a/include/onnxruntime/core/graph/constants.h b/include/onnxruntime/core/graph/constants.h
+index c63c14a..23fadbb 100644
+--- a/include/onnxruntime/core/graph/constants.h
++++ b/include/onnxruntime/core/graph/constants.h
+@@ -24,6 +24,7 @@ constexpr const char* kMSDmlDomain = "com.microsoft.dml";
+ constexpr const char* kNGraphDomain = "com.intel.ai";
+ constexpr const char* kMIGraphXDomain = "";
+ constexpr const char* kVitisAIDomain = "com.xilinx";
++constexpr const char* kTolviDomain = "tolvi";
+ 
+ // This is moved from the OrtApis::GetAvailableProviders implementation
+ // where it is enforced
 diff --git a/onnxruntime/contrib_ops/cpu/cpu_contrib_kernels.cc b/onnxruntime/contrib_ops/cpu/cpu_contrib_kernels.cc
-index 194c4da..3a34b70 100644
+index 194c4da..c30f699 100644
 --- a/onnxruntime/contrib_ops/cpu/cpu_contrib_kernels.cc
 +++ b/onnxruntime/contrib_ops/cpu/cpu_contrib_kernels.cc
 @@ -73,6 +73,9 @@ class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, Gathe
  class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, TransposeMatMul);  // backward compatibility
  class ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, float, FusedMatMul);
  class ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, double, FusedMatMul);
-+class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadU8);
-+class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadF32);
-+class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadF16);
++class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kTolviDomain, 1, LmHeadU8);
++class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kTolviDomain, 1, LmHeadF32);
++class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kTolviDomain, 1, LmHeadF16);
  class ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, float, MatMulNBits);
  class ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, MLFloat16, MatMulNBits);
  class ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, MatMulBnb4);
@@ -16,14 +28,14 @@ index 194c4da..3a34b70 100644
        // backward compatibility: TransposeMatMul is the old name for FusedMatMul
        BuildKernelCreateInfo<ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, float, FusedMatMul)>,
        BuildKernelCreateInfo<ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, double, FusedMatMul)>,
-+      BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadU8)>,
-+      BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadF32)>,
-+      BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, LmHeadF16)>,
++      BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kTolviDomain, 1, LmHeadU8)>,
++      BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kTolviDomain, 1, LmHeadF32)>,
++      BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kTolviDomain, 1, LmHeadF16)>,
        BuildKernelCreateInfo<ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, float, MatMulNBits)>,
        BuildKernelCreateInfo<ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, MLFloat16, MatMulNBits)>,
        BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, MatMulBnb4)>,
 diff --git a/onnxruntime/core/graph/contrib_ops/contrib_defs.cc b/onnxruntime/core/graph/contrib_ops/contrib_defs.cc
-index c3a0f94..d830832 100644
+index c3a0f94..1a2b1e5 100644
 --- a/onnxruntime/core/graph/contrib_ops/contrib_defs.cc
 +++ b/onnxruntime/core/graph/contrib_ops/contrib_defs.cc
 @@ -4178,6 +4178,65 @@ This operator is intended as a decode-oriented QKV fusion primitive.
@@ -32,7 +44,7 @@ index c3a0f94..d830832 100644
  
 +  // Exact 8-bit vocabulary projection; see contrib_ops/cpu/lm_head_u8.cc.
 +  ONNX_CONTRIB_OPERATOR_SCHEMA(LmHeadU8)
-+      .SetDomain(kMSDomain)
++      .SetDomain(kTolviDomain)
 +      .SinceVersion(1)
 +      .SetDoc("Y = A x dequantize(B), bit-identical to MLAS MatMul over the dequantized table. B is uint8, flat, in 16-column panels (ceil(N/16) x K x 16).")
 +      .Attr("N", "number of output columns", AttributeProto::INT)
@@ -54,7 +66,7 @@ index c3a0f94..d830832 100644
 +  // The vocabulary projection read from the table itself; see
 +  // contrib_ops/cpu/lm_head_f32_math.h.
 +  ONNX_CONTRIB_OPERATOR_SCHEMA(LmHeadF32)
-+      .SetDomain(kMSDomain)
++      .SetDomain(kTolviDomain)
 +      .SinceVersion(1)
 +      .SetDoc("Y = A x transpose(B), bit-identical to FusedMatMul(A, B, transB=1, alpha=1) with B pre-packed by MLAS on WebAssembly. B is read in place: no pre-packed copy.")
 +      .Input(0, "A", "[..., K]", "tensor(float)")
@@ -73,7 +85,7 @@ index c3a0f94..d830832 100644
 +  // The vocabulary projection read from an fp16 table, widened in registers; see
 +  // contrib_ops/cpu/lm_head_f16_math.h.
 +  ONNX_CONTRIB_OPERATOR_SCHEMA(LmHeadF16)
-+      .SetDomain(kMSDomain)
++      .SetDomain(kTolviDomain)
 +      .SinceVersion(1)
 +      .SetDoc("Y = A x transpose(float(B)), bit-identical to FusedMatMul(A, W, transB=1, alpha=1) with W the fp32 widening of B, constant and pre-packed by MLAS on WebAssembly. B stays fp16: no fp32 or packed copy.")
 +      .Input(0, "A", "[..., K]", "tensor(float)")
@@ -92,3 +104,15 @@ index c3a0f94..d830832 100644
    static const char* MatMulBnb4_ver1_doc = R"DOC(
  MatMulBnb4 is a MatMul with weight quantized with 4 bits using either FP4 or NF4 data type (https://arxiv.org/pdf/2305.14314.pdf). It does Matrix Multiplication like MatMul (https://github.com/onnx/onnx/blob/main/docs/Operators.md#matmul) with differences:
    1. Input B is a 2D constant Matrix. Its input feature count and output feature count are specified by attribute 'K' and 'N'.
+diff --git a/onnxruntime/core/session/environment.cc b/onnxruntime/core/session/environment.cc
+index fbadf6d..285b8ac 100644
+--- a/onnxruntime/core/session/environment.cc
++++ b/onnxruntime/core/session/environment.cc
+@@ -309,6 +309,7 @@ Status Environment::Initialize(std::unique_ptr<logging::LoggingManager> logging_
+       domainToVersionRangeInstance.AddDomainToVersion(onnxruntime::kMSInternalNHWCDomain, 1, onnx_version);
+ 
+       domainToVersionRangeInstance.AddDomainToVersion(onnxruntime::kPytorchAtenDomain, 1, 1);
++      domainToVersionRangeInstance.AddDomainToVersion(onnxruntime::kTolviDomain, 1, 1);
+ #ifdef USE_DML
+       domainToVersionRangeInstance.AddDomainToVersion(onnxruntime::kMSDmlDomain, 1, 1);
+ #endif

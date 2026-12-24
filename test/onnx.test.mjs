@@ -59,3 +59,15 @@ test('a Uint16Array initializer is written as a float16 tensor holding its raw l
   assert.ok(bytes.includes(Buffer.from([0x10, 0x0a])));
   assert.ok(bytes.includes(Buffer.from([0x4a, 0x06, 0x01, 0x7c, 0x00, 0x80, 0x00, 0x3c])));
 });
+
+test('a model imports version 1 of com.microsoft and of each domain its nodes use', () => {
+  const graph = { nodes: [{ op: 'Op', domain: 'tolvi', inputs: ['A'] }], inputs: {}, output: [1] };
+  // OperatorSetIdProto (ModelProto field 8): domain (field 1), version (field 2).
+  const opset = (domain) => Buffer.concat([Buffer.from([0x42, domain.length + 4, 0x0a, domain.length]), Buffer.from(domain), Buffer.from([0x10, 1])]);
+  const both = model(graph);
+  assert.ok(both.includes(opset('com.microsoft')));
+  assert.ok(both.includes(opset('tolvi')));
+  const plain = model({ ...graph, nodes: [{ op: 'Op', inputs: ['A'] }] });
+  assert.ok(plain.includes(opset('com.microsoft')));
+  assert.ok(!plain.includes('tolvi'));
+});
