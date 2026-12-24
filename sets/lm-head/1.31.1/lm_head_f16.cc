@@ -59,7 +59,7 @@ class LmHeadF16 final : public OpKernel {
   }
 };
 
-ONNX_OPERATOR_KERNEL_EX(LmHeadF16, kMSDomain, 1, kCpuExecutionProvider, KernelDefBuilder(), LmHeadF16);
+ONNX_OPERATOR_KERNEL_EX(LmHeadF16, kTolviDomain, 1, kCpuExecutionProvider, KernelDefBuilder(), LmHeadF16);
 
 }  // namespace contrib
 }  // namespace onnxruntime

@@ -2,8 +2,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Writes the ONNX models of the sets' model generators and of tools/exact.mjs: fixed shapes, int attributes, float,
-// float16, uint8 and int32 tensors, opset 21 and com.microsoft 1. Protobuf by hand, so the bytes depend on nothing outside
-// this repository but the pinned Node.
+// float16, uint8 and int32 tensors, opset 21, and version 1 of com.microsoft and of any other domain the nodes use.
+// Protobuf by hand, so the bytes depend on nothing outside this repository but the pinned Node.
 
 // A Uint16Array is a float16 tensor everywhere in this file: its elements are the fp16 bit patterns, written as they
 // are. No value ever passes through a Number, which could change a NaN's payload or signalling bit.
@@ -48,7 +48,8 @@ export function model({ nodes, inputs, initializers = {}, output }) {
     bytes(12, valueInfo('Y', 1, output)),
   ]);
   const opset = (domain, version) => bytes(8, Buffer.concat([text(1, domain), int(2, version)]));
-  return Buffer.concat([int(1, 10), opset('', 21), opset('com.microsoft', 1), bytes(7, graph)]);
+  const domains = new Set(['com.microsoft', ...nodes.flatMap((n) => n.domain || [])]);
+  return Buffer.concat([int(1, 10), opset('', 21), ...[...domains].map((d) => opset(d, 1)), bytes(7, graph)]);
 }
 
 // A fixed stream (xorshift32), so the data is the same on every machine.

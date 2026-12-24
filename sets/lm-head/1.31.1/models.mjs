@@ -11,6 +11,7 @@ import { random, setBits, vectors, widenTable } from '../../../tools/onnx.mjs';
 const r = random(2);
 const out = vectors(process.argv[2]);
 const MS = 'com.microsoft';
+const TOLVI = 'tolvi';
 
 // Puts NaN with payloads and both signs, and infinities, in the first and the last row of A [M, K].
 function special(a, M, K) {
@@ -39,7 +40,7 @@ function u8(name, { M, K, N, lead = [M], nan, nanScale }) {
   const s = [scale, []], z = [Uint8Array.of(zp), []], A = [a, [...lead, K]], output = [...lead, N];
   out.add(`u8 ${name}`, {
     engine: {
-      nodes: [{ op: 'LmHeadU8', domain: MS, inputs: ['A', 'B', 's', 'z'], attrs: { N } }],
+      nodes: [{ op: 'LmHeadU8', domain: TOLVI, inputs: ['A', 'B', 's', 'z'], attrs: { N } }],
       inputs: { A },
       initializers: { B: [b, [b.length]], s, z },
       output,
@@ -66,7 +67,7 @@ function f32(name, { M, K, N, lead = [M], nan, control }) {
     setBits(b, 17 * K + 100, 0xff800000);
   }
   const graph = (op, a, b) => ({
-    nodes: [{ op, domain: MS, inputs: ['A', 'B'], attrs: op === 'FusedMatMul' ? { transB: 1 } : {} }],
+    nodes: [{ op, domain: op === 'FusedMatMul' ? MS : TOLVI, inputs: ['A', 'B'], attrs: op === 'FusedMatMul' ? { transB: 1 } : {} }],
     inputs: { A: [a, [...lead, K]] },
     initializers: { B: [b, [N, K]] },
     output: [...lead, N],
@@ -99,7 +100,7 @@ function f16(name, { M, K, N, lead = [M], h = r.halves(N * K), nan, specialH, co
   if (nan) special(a, M, K);
   if (specialH) specialTable(h, a, M, K);
   const graph = (op, a, b) => ({
-    nodes: [{ op, domain: MS, inputs: ['A', 'B'], attrs: op === 'FusedMatMul' ? { transB: 1 } : {} }],
+    nodes: [{ op, domain: op === 'FusedMatMul' ? MS : TOLVI, inputs: ['A', 'B'], attrs: op === 'FusedMatMul' ? { transB: 1 } : {} }],
     inputs: { A: [a, [...lead, K]] },
     initializers: { B: [b, [N, K]] },
     output: [...lead, N],
@@ -122,7 +123,7 @@ function f16Tied(name, { M, K, N }) {
       nodes: [
         { op: 'Gather', inputs: ['B', 'ids'], outputs: ['E16'] },
         { op: 'Cast', inputs: ['E16'], outputs: ['E'], attrs: { to: 1 } },
-        { op: 'LmHeadF16', domain: MS, inputs: ['E', 'B'] },
+        { op: 'LmHeadF16', domain: TOLVI, inputs: ['E', 'B'] },
       ],
       inputs: { ids: [ids, [M]] },
       initializers: { B: [h, [N, K]] },
