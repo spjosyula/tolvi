@@ -145,3 +145,11 @@ test('the command line says when there is nothing to apply', () => {
     log.mock.restore();
   }
 });
+
+test('the lm-head set registers nothing under Microsoft\'s domain', () => {
+  const set = join(dirname(fileURLToPath(import.meta.url)), '..', 'sets', 'lm-head', newest(targetVersions()));
+  assert.doesNotMatch(readFileSync(join(set, 'register-ops.patch'), 'utf8'), /^\+.*kMSDomain/m);
+  for (const file of ['lm_head_u8.cc', 'lm_head_f32.cc', 'lm_head_f16.cc']) {
+    assert.doesNotMatch(readFileSync(join(set, file), 'utf8'), /kMSDomain/);
+  }
+});
