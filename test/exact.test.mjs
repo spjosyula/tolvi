@@ -34,12 +34,9 @@ function pinned() {
   const dist = mkdtempSync(join(tmpdir(), 'exact-'));
   const pins = {};
   for (const [kind, dir] of [['stock', join(dist, 'stock')], ['engine', dist]]) {
-    pins[kind] = {};
-    for (const folder of ['wasm-simd', 'wasm-relaxed']) {
-      mkdirSync(join(dir, folder), { recursive: true });
-      writeFileSync(join(dir, folder, 'e.wasm'), `${kind} ${folder}`);
-      pins[kind][folder] = { 'e.wasm': sha(`${kind} ${folder}`) };
-    }
+    mkdirSync(join(dir, 'wasm-simd'), { recursive: true });
+    writeFileSync(join(dir, 'wasm-simd', 'e.wasm'), kind);
+    pins[kind] = { 'wasm-simd': { 'e.wasm': sha(kind) } };
   }
   return { dist, pins };
 }
@@ -51,15 +48,15 @@ test('both sides at their pins are bound', () => {
 
 test('a side that is not its pinned bytes is refused, naming the side and the file', () => {
   const { dist, pins } = pinned();
-  writeFileSync(join(dist, 'wasm-relaxed', 'e.wasm'), 'other');
-  assert.throws(() => bind(dist, pins), /^Error: engine wasm-relaxed\/e\.wasm: expected [0-9a-f]{64}, got [0-9a-f]{64}$/);
+  writeFileSync(join(dist, 'wasm-simd', 'e.wasm'), 'other');
+  assert.throws(() => bind(dist, pins), /^Error: engine wasm-simd\/e\.wasm: expected [0-9a-f]{64}, got [0-9a-f]{64}$/);
   assert.throws(() => bind(dist, { ...pins, engine: pins.stock }), /engine wasm-simd\/e\.wasm/);
 });
 
 test('a side without pins is refused', () => {
   const { dist, pins } = pinned();
   assert.throws(() => bind(dist, { engine: pins.engine }), /stock wasm-simd: not pinned/);
-  assert.throws(() => bind(dist, { ...pins, stock: { 'wasm-simd': pins.stock['wasm-simd'] } }), /stock wasm-relaxed: not pinned/);
+  assert.throws(() => bind(dist, { ...pins, stock: {} }), /stock wasm-simd: not pinned/);
 });
 
 function generated() {

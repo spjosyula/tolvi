@@ -7,24 +7,22 @@ import { listSets, loadTarget } from './target.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const FLAVOUR = 'wasm';
+const FOLDER = `${FLAVOUR}-simd`;
 const IMAGE = 'onnx-runtime-build';
 const VOLUME = 'onnx-runtime-work';
 const DOCKER = 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe';
 const FLAGS = ['--stock', '--clean', '--check', '--pin', '--tests', '--probe'];
-const USAGE = 'usage: node tools/build.mjs <target> [--stock] [--variant simd|relaxed|both] [--clean] [--check|--pin] [--tests] [--probe]';
+const USAGE = 'usage: node tools/build.mjs <target> [--stock] [--clean] [--check|--pin] [--tests] [--probe]';
 
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
 export function plan(args) {
   const [target, ...rest] = args;
-  const at = rest.indexOf('--variant');
-  const variant = at < 0 ? 'both' : rest[at + 1];
-  const known = rest.every((a, i) => FLAGS.includes(a) || (at >= 0 && (i === at || i === at + 1)));
-  if (!target || target.startsWith('--') || !known || !['simd', 'relaxed', 'both'].includes(variant)) throw new Error(USAGE);
+  const known = rest.every((a) => FLAGS.includes(a));
+  if (!target || target.startsWith('--') || !known) throw new Error(USAGE);
   loadTarget(target);
   const has = (flag) => rest.includes(flag);
   if (has('--probe') && has('--stock')) throw new Error('--probe builds the sets, so it cannot be --stock');
-  if (has('--probe') && at >= 0 && variant !== 'simd') throw new Error('--probe builds only the simd engine');
   if (has('--probe') && has('--check')) throw new Error('--probe builds are never pinned, so there is nothing to check');
   if (has('--probe') && has('--pin')) throw new Error('--probe builds are never pinned, so they cannot be --pin');
   if (has('--pin') && has('--check')) throw new Error('--pin rewrites pins/ from this build, so it cannot be --check');
@@ -32,7 +30,6 @@ export function plan(args) {
   return {
     target,
     stock: has('--stock'),
-    variants: has('--probe') ? ['simd'] : variant === 'both' ? ['simd', 'relaxed'] : [variant],
     clean: has('--clean'),
     check: has('--check'),
     pin: has('--pin'),
@@ -89,7 +86,7 @@ function build(p, target, kind, tests) {
   mkdirSync(dist, { recursive: true });
   container(p.target, target)(
     ['-e', `TESTS=${tests.join(' ')}`, '-v', `${VOLUME}:/ort`, '-v', `${dist}:/out`],
-    'bash', '/repo/build/inner.sh', p.target, FLAVOUR, kind, p.clean ? 'clean' : 'keep', ...p.variants,
+    'bash', '/repo/build/inner.sh', p.target, FLAVOUR, kind, p.clean ? 'clean' : 'keep',
   );
   return kind === 'stock' ? join(dist, 'stock') : dist;
 }
@@ -103,19 +100,16 @@ export function main(argv) {
     if (p.tests && !tests.length) console.log(`no set tests for ${p.target}`);
     const out = build(p, target, kind, tests);
     if (kind === 'probe') return 0;
-    const folders = p.variants.map((v) => `${FLAVOUR}-${v}`);
     const pinsFile = join(ROOT, 'pins', `${p.target}.json`);
     const pins = existsSync(pinsFile) ? JSON.parse(readFileSync(pinsFile, 'utf8')) : {};
     if (p.check) {
-      checkPins(out, Object.fromEntries(folders.map((f) => [f, pins[kind]?.[f]])));
-      console.log(`${kind} ${folders.join(', ')}: equal to pins/${p.target}.json`);
+      checkPins(out, { [FOLDER]: pins[kind]?.[FOLDER] });
+      console.log(`${kind} ${FOLDER}: equal to pins/${p.target}.json`);
       return 0;
     }
-    for (const f of folders) {
-      const hashes = Object.fromEntries(readdirSync(join(out, f)).sort().map((name) => [name, sha256(join(out, f, name))]));
-      pins[kind] = { ...pins[kind], [f]: hashes };
-      for (const [name, hash] of Object.entries(hashes)) console.log(`${hash}  ${f}/${name}`);
-    }
+    const hashes = Object.fromEntries(readdirSync(join(out, FOLDER)).sort().map((name) => [name, sha256(join(out, FOLDER, name))]));
+    pins[kind] = { [FOLDER]: hashes };
+    for (const [name, hash] of Object.entries(hashes)) console.log(`${hash}  ${FOLDER}/${name}`);
     if (!p.pin) return 0;
     mkdirSync(dirname(pinsFile), { recursive: true });
     writeFileSync(pinsFile, `${JSON.stringify(pins, null, 2)}\n`);

@@ -23,10 +23,8 @@ test('every target is complete', () => {
       assert.match(sha256, HASH);
     }
     assert.equal(t.flavours.wasm.built, true);
-    for (const files of [t.flavours.wasm.files, t.flavours.wasm.relaxedFiles]) {
-      assert.match(files.mjs, /\.mjs$/);
-      assert.match(files.wasm, /\.wasm$/);
-    }
+    assert.match(t.flavours.wasm.files.mjs, /\.mjs$/);
+    assert.match(t.flavours.wasm.files.wasm, /\.wasm$/);
   }
 });
 

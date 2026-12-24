@@ -385,7 +385,7 @@ void ZeroPointMustFail(const char* name, Wrong wrong) {
               name, n[0], n[1], n[2]);
 }
 
-// Three roundings instead of one. Kept from fusing into a multiply-add, so both builds give the same count.
+// Three roundings instead of one. Kept from fusing into a multiply-add, so there are always three.
 float Folded(float q, float zp, float scale) {
 #pragma clang fp contract(off)
   const float a = q * scale;

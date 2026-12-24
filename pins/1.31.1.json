@@ -3,20 +3,12 @@
     "wasm-simd": {
       "ort-wasm-simd-threaded.mjs": "d0927de033d74a3d0296f0ee9ea36685c72afbf89a264b275aa9bca9b8568183",
       "ort-wasm-simd-threaded.wasm": "9f93ed8500122bedd88f87b1091abc59838db35e73b655d3dcb964d2638cf212"
-    },
-    "wasm-relaxed": {
-      "ort-wasm-relaxedsimd-threaded.mjs": "b3d0fac23c1f4584770ce9e3241af0436f752fc29d6d6e17157607bde5a2f660",
-      "ort-wasm-relaxedsimd-threaded.wasm": "0d5e390e9961ff24edff386eede57a3ec74d2cce1677ef6ee4327ca442f11bf7"
     }
   },
   "engine": {
     "wasm-simd": {
       "ort-wasm-simd-threaded.mjs": "c26a1f9713067548a59f71f8d17ad5ad1be2e6ab4493b5e379be9ad648c74d5d",
       "ort-wasm-simd-threaded.wasm": "262408184b8d1f8fad372c3f4d662d4cc6c7a4ce6bb8adf3e1aac9a3313b820e"
-    },
-    "wasm-relaxed": {
-      "ort-wasm-relaxedsimd-threaded.mjs": "547dce8bcaf50ef71843668a3a258e7d49fb0759fb35a69bcfabe48c1ca72851",
-      "ort-wasm-relaxedsimd-threaded.wasm": "6bfb78a836d21e9f0fc8fe8e8ea6cd0ae3938c529567ddf0d1e2954f728d547d"
     }
   }
 }

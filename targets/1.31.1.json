@@ -34,9 +34,7 @@
         "--target", "onnxruntime_webassembly", "--skip_tests", "--disable_rtti",
         "--enable_wasm_api_exception_catching", "--wasm_run_tests_in_browser"
       ],
-      "files": { "mjs": "ort-wasm-simd-threaded.mjs", "wasm": "ort-wasm-simd-threaded.wasm" },
-      "relaxedFlag": "--enable_wasm_relaxed_simd",
-      "relaxedFiles": { "mjs": "ort-wasm-relaxedsimd-threaded.mjs", "wasm": "ort-wasm-relaxedsimd-threaded.wasm" }
+      "files": { "mjs": "ort-wasm-simd-threaded.mjs", "wasm": "ort-wasm-simd-threaded.wasm" }
     },
     "webgpu": {
       "built": false,
@@ -47,9 +45,7 @@
         "--disable_ml_ops", "--disable_generation_ops", "--disable_types", "string", "float4", "float8", "optional", "sparsetensor",
         "--include_ops_by_config", "onnxruntime/wasm/reduced_types.config", "--enable_reduced_operator_type_support"
       ],
-      "files": { "mjs": "ort-wasm-simd-threaded.asyncify.mjs", "wasm": "ort-wasm-simd-threaded.asyncify.wasm" },
-      "relaxedFlag": "--enable_wasm_relaxed_simd",
-      "relaxedFiles": { "mjs": "ort-wasm-relaxedsimd-threaded.asyncify.mjs", "wasm": "ort-wasm-relaxedsimd-threaded.asyncify.wasm" }
+      "files": { "mjs": "ort-wasm-simd-threaded.asyncify.mjs", "wasm": "ort-wasm-simd-threaded.asyncify.wasm" }
     }
   }
 }
