@@ -19,7 +19,7 @@
 //   K block of that size runs the kernel in ZeroMode on the first block when beta == 0, accumulate mode otherwise
 //   (:1222,1246,1274).
 // - core/mlas/lib/wasm_simd/SgemmKernelWasmSimd.cpp: 16 columns at a time, accumulators cleared to +0, k rising,
-//   acc = (b * a) + acc, an unfused multiply then add (mlasi.h:2981-2982, both of our builds); then acc * alpha
+//   acc = (b * a) + acc, an unfused multiply then add (mlasi.h:2981-2982); then acc * alpha
 //   (alpha = 1: omitted); ZeroMode stores acc, accumulate mode stores acc + C (:221-227).
 // So, per element: y = bias, or nothing; for each K block b in rising k: y = block_b (first block, no bias) or
 // block_b + y, where block_b = (+0 + w_k a_k) + w_k+1 a_k+1 ... in rising k. No fused multiply-add anywhere.
@@ -32,7 +32,7 @@
 // ThreadsFor, like MLAS, converts M N K / 65536 to a 32-bit integer, which would overflow from M N K = 2^47: with an
 // output that fits in memory (M N below 2^30), only for K of at least 131,072.
 //
-// The #else branches (no SIMD) are compiled by neither of our builds, so no test runs them.
+// The #else branches (no SIMD) are not compiled by our build, so no test runs them.
 
 #pragma once
 

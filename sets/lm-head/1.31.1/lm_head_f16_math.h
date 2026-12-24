@@ -25,7 +25,7 @@
 // - then the sign bit is OR-ed in, so -0 stays -0.
 // On every lane, including those whose result is not selected, the subtract's left operand is a finite normal number
 // (at most 0x487fe000), so no NaN, infinity or subnormal ever reaches the float unit. Masks are selected with
-// v128.bitselect in both builds, so the simd and relaxed builds run the same widening.
+// v128.bitselect.
 
 #pragma once
 

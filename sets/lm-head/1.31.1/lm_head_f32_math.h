@@ -19,7 +19,7 @@
 //   ZeroMode for the first block and accumulate mode after.
 // - The kernel (MlasSgemmKernel<ZeroMode, ProcessTwoRows>) computes 16 columns of 1 or 2 rows at a time: four f32x4
 //   accumulators per row, cleared to +0, then for k rising, acc = MlasMultiplyAddFloat32x4(b, a[k], acc), which on
-//   WebAssembly (both of our builds: the relaxed build does not override it) is wasm_f32x4_add(wasm_f32x4_mul(b, a),
+//   WebAssembly is wasm_f32x4_add(wasm_f32x4_mul(b, a),
 //   acc): an unfused multiply, then an add. The loop is unrolled by two k but keeps one accumulator, so the sum is
 //   strictly in rising k. Then acc = acc * alpha (alpha = 1 here: the identity, so omitted). ZeroMode stores acc;
 //   accumulate mode stores acc + C. Columns past the last full 16 take the same lanes, stored one by one, so the same

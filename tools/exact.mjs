@@ -7,15 +7,15 @@ import { checkPins, container } from './build.mjs';
 import { model, random } from './onnx.mjs';
 import { listSets, loadTarget } from './target.mjs';
 
-// Runs every vector of every exact set on stock and on the engine, at each thread count, on both builds and at both
-// optimization levels, and requires the same output bytes. The one allowed difference is "NaN payload": NaNs at the
+// Runs every vector of every exact set on stock and on the engine, at each thread count and at both optimization
+// levels, and requires the same output bytes. The one allowed difference is "NaN payload": NaNs at the
 // same positions that differ in payload or sign. A control vector must differ instead.
 // A set lists its models in files.json as { "generator", "manifest" }: the generator runs in the build container and
 // writes the set's vectors into a folder; the manifest is sha256sum's output for that folder.
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SETS = join(ROOT, 'sets');
-const FOLDERS = ['wasm-simd', 'wasm-relaxed'];
+const FOLDER = 'wasm-simd';
 const THREADS = [1, 4, 6];
 const LEVELS = ['all', 'disabled'];
 const ARRAYS = { float32: Float32Array, uint8: Uint8Array, int32: Int32Array };
@@ -42,7 +42,7 @@ export function compare(a, b) {
 export function bind(dist, pins) {
   for (const [kind, dir] of [['stock', join(dist, 'stock')], ['engine', dist]]) {
     try {
-      checkPins(dir, Object.fromEntries(FOLDERS.map((f) => [f, pins[kind]?.[f]])));
+      checkPins(dir, { [FOLDER]: pins[kind]?.[FOLDER] });
     } catch (e) {
       throw new Error(e.message.replace(/^/gm, `${kind} `));
     }
@@ -176,7 +176,7 @@ export async function main(argv) {
     }
     const dist = join(ROOT, 'dist', version);
     bind(dist, JSON.parse(readFileSync(join(ROOT, 'pins', `${version}.json`), 'utf8')));
-    const probe = join(dist, 'probe', 'wasm-simd');
+    const probe = join(dist, 'probe', FOLDER);
     if (!existsSync(probe)) throw new Error(`no probe build: node tools/build.mjs ${version} --probe`);
     const models = join(dist, 'models');
     generate(version, target, models, sets);
@@ -187,13 +187,11 @@ export async function main(argv) {
     );
     const ort = npmLoader(target, dist);
     const out = {};
-    for (const folder of FOLDERS) {
-      for (const threads of THREADS) {
-        for (const kind of ['stock', 'engine']) {
-          const dir = kind === 'stock' ? join(dist, 'stock', folder) : join(dist, folder);
-          const sides = vectors.map((v) => ({ dir: v.dir, ...v[kind] }));
-          out[`${kind} ${folder} ${threads}`] = await fork1({ loader: ort, dir, threads, levels: LEVELS, vectors: sides });
-        }
+    for (const threads of THREADS) {
+      for (const kind of ['stock', 'engine']) {
+        const dir = kind === 'stock' ? join(dist, 'stock', FOLDER) : join(dist, FOLDER);
+        const sides = vectors.map((v) => ({ dir: v.dir, ...v[kind] }));
+        out[`${kind} ${threads}`] = await fork1({ loader: ort, dir, threads, levels: LEVELS, vectors: sides });
       }
     }
     const probed = vectors.filter((v) => v.probe);
@@ -205,25 +203,21 @@ export async function main(argv) {
       if (!ok) failed++;
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`);
     };
-    for (const folder of FOLDERS) {
-      const stock = THREADS.map((t) => out[`stock ${folder} ${t}`].canary);
-      const same = THREADS.every((t, i) => compare(out[`engine ${folder} ${t}`].canary, stock[i]) === 'equal');
-      const hashes = stock.map((c) => sha256(c).slice(0, 12));
-      const text = THREADS.map((t, i) => `${t} threads ${hashes[i]}`).join(', ');
-      report(new Set(hashes).size === THREADS.length && same, `canary ${folder} on stock: ${text}; engine ${same ? 'the same' : 'differs'}`);
-    }
-    let payload = 0, relaxedSame = 0;
+    const stock = THREADS.map((t) => out[`stock ${t}`].canary);
+    const same = THREADS.every((t, i) => compare(out[`engine ${t}`].canary, stock[i]) === 'equal');
+    const hashes = stock.map((c) => sha256(c).slice(0, 12));
+    const text = THREADS.map((t, i) => `${t} threads ${hashes[i]}`).join(', ');
+    report(new Set(hashes).size === THREADS.length && same, `canary on stock: ${text}; engine ${same ? 'the same' : 'differs'}`);
+    let payload = 0;
     vectors.forEach((v, i) => {
       // Each class of result, with the first place it was seen.
       const seen = new Map();
-      for (const folder of FOLDERS) {
-        for (const threads of THREADS) {
-          LEVELS.forEach((level, l) => {
-            const [s, e] = ['stock', 'engine'].map((kind) => out[`${kind} ${folder} ${threads}`].outputs[i][l]);
-            const c = s.error || e.error ? `error: ${firstLine(s.error ?? e.error)}` : compare(s, e);
-            if (!seen.has(c)) seen.set(c, `${folder}, ${threads} threads, level ${level}`);
-          });
-        }
+      for (const threads of THREADS) {
+        LEVELS.forEach((level, l) => {
+          const [s, e] = ['stock', 'engine'].map((kind) => out[`${kind} ${threads}`].outputs[i][l]);
+          const c = s.error || e.error ? `error: ${firstLine(s.error ?? e.error)}` : compare(s, e);
+          if (!seen.has(c)) seen.set(c, `${threads} threads, level ${level}`);
+        });
       }
       const classes = [...seen.keys()];
       let ok, text;
@@ -242,20 +236,9 @@ export async function main(argv) {
         ok &&= path === v.probe;
         text += `, probe ${path}${path === v.probe ? '' : ` (expected ${v.probe})`}`;
       }
-      // Stock simd against stock relaxed, reported only.
-      const builds = new Set();
-      for (const threads of THREADS) {
-        LEVELS.forEach((level, l) => {
-          const [s, r] = FOLDERS.map((f) => out[`stock ${f} ${threads}`].outputs[i][l]);
-          builds.add(s.error || r.error ? 'error' : compare(s, r));
-        });
-      }
-      const sr = ['differs', 'error', 'NaN payload', 'equal'].find((c) => builds.has(c));
-      if (sr === 'equal') relaxedSame++;
-      report(ok, `${v.set} ${v.name}: ${text}; stock simd vs relaxed: ${sr}`);
+      report(ok, `${v.set} ${v.name}: ${text}`);
     });
-    console.log(`${vectors.length} vectors and ${FOLDERS.length} canaries: ${failed} failed; NaN payload in ${payload}; ` +
-      `stock simd equal to relaxed in ${relaxedSame} of ${vectors.length}`);
+    console.log(`${vectors.length} vectors and the canary: ${failed} failed; NaN payload in ${payload}`);
     return failed ? 1 : 0;
   } catch (e) {
     console.error(e.message);
