@@ -324,9 +324,10 @@ void CheckTable(const char* name, size_t K, ZeroPointOf zero_point, ScaleOf scal
   Report(bad == 0, name, K, bad, "differ");
 }
 
-void CheckSpecialScales() {
-  const uint32_t limit = Bits(FLT_MAX / 15);  // about where 15 * scale overflows
-  const uint32_t scales[] = {
+// `largest`: the largest |q - zp|.
+std::vector<uint32_t> SpecialScales(float largest) {
+  const uint32_t limit = Bits(FLT_MAX / largest);  // about where largest * scale overflows
+  return {
       0x00000000, 0x80000000,                  // zero
       Bits(1.0f), Bits(-1.0f), Bits(0.1f), Bits(-0.1f),
       Bits(FLT_MIN), Bits(-FLT_MIN),
@@ -335,7 +336,10 @@ void CheckSpecialScales() {
       0x7f800000, 0xff800000,                  // infinity
       0x7fc00000, 0xffc00000, 0x7f800001,      // NaN: quiet of both signs, signalling
   };
-  for (uint32_t u : scales) {
+}
+
+void CheckSpecialScales() {
+  for (uint32_t u : SpecialScales(15)) {
     char name[32];
     std::snprintf(name, sizeof(name), "scale 0x%08x", static_cast<unsigned>(u));
     CheckTable(name, 1024, [](size_t j, size_t b) { return TableZeroPoint(j, b, 0); }, [u](size_t) { return u; });
@@ -451,6 +455,24 @@ void CheckSweep8(size_t K) {
   size_t least = kAll;
   for (auto& x : seen) least = std::min(least, static_cast<size_t>(std::count(x.begin(), x.end(), 1)));
   Report(least == (K == 32 ? kAll - 256 * 16 : kAll), "8 bits, coverage", K, least, "combinations in each tile");
+}
+
+// 16 of the 256 rotations of the weights and zero points, as one check: they hold every q - zp.
+template <class ScaleOf>
+void CheckTable8(const char* name, bool zero_points, ScaleOf scale) {
+  size_t bad = 0;
+  for (size_t r = 0; r < 256; r += 16) bad += TableDiffs(Table8(1024, r, zero_points, scale), [](size_t, size_t) {});
+  char text[64];
+  std::snprintf(text, sizeof(text), "8 bits, zero_points=%d, %s", zero_points, name);
+  Report(bad == 0, text, 1024, bad, "differ");
+}
+
+void CheckSpecialScales8(bool zero_points) {
+  for (uint32_t u : SpecialScales(zero_points ? 255 : 128)) {
+    char name[32];
+    std::snprintf(name, sizeof(name), "scale 0x%08x", static_cast<unsigned>(u));
+    CheckTable8(name, zero_points, [u](size_t) { return u; });
+  }
 }
 
 // Wrong readings of an 8-bit table, as scalar copies: wrong(c, j, k) is q - zp of weight k in column j. The scale is
@@ -591,6 +613,10 @@ int main() {
   for (size_t K : {32, 64, 96, 160, 1024}) CheckSweep8(K);
   CheckWrong8();
   FoldedMustFail8();
+  for (bool zero_points : {false, true}) {
+    CheckSpecialScales8(zero_points);
+    CheckTable8("random scale bits", zero_points, [](size_t) { return Next(); });
+  }
   std::printf("checks: %d, failures: %d\n", checks, failures);
   std::printf(failures ? "FAIL\n" : "PASS\n");
   return failures ? 1 : 0;
