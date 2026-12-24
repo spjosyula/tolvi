@@ -147,4 +147,7 @@ q4('8 bits zp m3 k512 n192 block16', { M: 3, K: 512, N: 192, bits: 8, zeroPoints
 q4('2 bits m3 k512 n192', { M: 3, K: 512, N: 192, bits: 2, probe: 'stock' });
 q4('control 8 bits m3 k512 n192 reversed k', { M: 3, K: 512, N: 192, bits: 8, control: true, probe: 'fast' });
 q4('control 8 bits zp m3 k512 n192 changed', { M: 3, K: 512, N: 192, bits: 8, zeroPoints: true, changeZeroPoint: true, probe: 'fast' });
+// K = 0 with a bias only: without one, stock multiplies an output it never wrote by 0, which can give -0 or NaN.
+q4('m1 k0 n16 bias', { M: 1, K: 0, N: 16, bias: true, probe: 'stock' });
+q4('8 bits m1 k0 n16 bias', { M: 1, K: 0, N: 16, bits: 8, bias: true, probe: 'stock' });
 out.done();

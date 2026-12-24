@@ -27,7 +27,8 @@
 // 8 bits (UnpackTile8, Range8) differ only in the unpack (q4_dq.cpp:624-637): a byte per weight, k of column j at
 // j * K + k; a byte per zero point, column j, block b at zero_points[j * K/32 + b]; zp = kMid = 128 without them.
 //
-// Scope (the caller checks; anything else keeps the stock path): K a multiple of 32, N a multiple of 16, N > M.
+// Scope (the caller checks; anything else keeps the stock path): K >= 32 (StrideKFor never returns for K = 0), K a
+// multiple of 32, N a multiple of 16, N > M.
 // ThreadsFor, like MLAS, converts M N K / 65536 to a 32-bit integer, which would overflow from M N K = 2^47: with an
 // output that fits in memory (M N below 2^30), only for K of at least 131,072.
 //
