@@ -57,7 +57,7 @@ class LmHeadF32 final : public OpKernel {
   }
 };
 
-ONNX_OPERATOR_KERNEL_EX(LmHeadF32, kMSDomain, 1, kCpuExecutionProvider, KernelDefBuilder(), LmHeadF32);
+ONNX_OPERATOR_KERNEL_EX(LmHeadF32, kTolviDomain, 1, kCpuExecutionProvider, KernelDefBuilder(), LmHeadF32);
 
 }  // namespace contrib
 }  // namespace onnxruntime
