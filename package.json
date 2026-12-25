@@ -18,8 +18,5 @@
   "scripts": {
     "prepack": "node tools/prepack.mjs",
     "test": "node --test test/"
-  },
-  "engines": {
-    "node": ">=24"
   }
 }
