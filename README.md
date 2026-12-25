@@ -1,6 +1,6 @@
 # tolvi
 
-ONNX Runtime Web 1.31.1, rebuilt with CPU (WebAssembly) kernel changes that give the same output bits as the stock build. Stock here means the same source built here without the changes, not the files npm ships.
+ONNX Runtime Web 1.31.1, rebuilt with CPU (WebAssembly) kernel changes that give the same output bits as the stock build. Stock here means the same source built here without the changes, not the files in the `onnxruntime-web` package.
 
 ## What changes
 
@@ -23,7 +23,7 @@ At the shapes `q4-matmul` changes, stock allocates the whole unpacked matrix and
 
 ## Build and verify
 
-Needs an x86-64 machine with Docker, and Node 24 or later. Each build takes a long time and keeps its state in a Docker volume.
+Needs an x86-64 machine with Docker, and Node 24 or later. Run these from a checkout of the repo. Each build takes a long time and keeps its state in a Docker volume.
 
 ```sh
 node tools/build.mjs 1.31.1 --stock --check   # stock ONNX Runtime, compared with pins/
@@ -37,13 +37,9 @@ Builds land in `dist/1.31.1/`; the engine is in `wasm-simd/`.
 
 ## Use
 
-Install the package and copy the two files in `node_modules/tolvi/dist/1.31.1/wasm-simd/` to your site, here to `/engine/`:
+Not on npm yet. Until it is, build the engine as above and copy the two files in `dist/1.31.1/wasm-simd/` to your site, here to `/engine/`.
 
-```sh
-npm install tolvi
-```
-
-Set both paths before the first session. With transformers.js:
+Set both paths before the first session; with `wasm` alone the library can pair its own `.mjs` with this wasm. With transformers.js:
 
 ```js
 import { env } from '@huggingface/transformers';
@@ -56,16 +52,19 @@ env.backends.onnx.wasm.wasmPaths = {
 
 With `onnxruntime-web`, set the same object on `ort.env.wasm.wasmPaths`.
 
-- The files are built for `onnxruntime-web` 1.31.1. With another version they may fail to start or misbehave, and nothing detects the mismatch. transformers.js brings its own version; `npm ls onnxruntime-web` shows it.
+- The files are built for `onnxruntime-web` 1.31.1. With another version they may fail to start or misbehave, and nothing detects the mismatch. transformers.js brings its own version, which `npm ls onnxruntime-web` shows; today only its `next` release brings 1.31.1.
 - CPU only: `device: 'webgpu'` and the WebGPU and WebNN providers do not work with these files.
 - Threads need a cross-origin isolated page (COOP and COEP headers); without one the library uses 1 thread.
 - Use full URLs if the library itself is loaded from another origin; a relative path may be resolved against the library's URL, not the page's.
+- transformers.js caches these two files in the browser by URL, so use a new folder when you upgrade.
 - A bundler may still copy the library's own wasm into the build.
 
-To check the installed files, compare their SHA-256 with the `engine` hashes in `pins/1.31.1.json`, in the repo at the tag of the version you installed:
+To check the files, compare their SHA-256 with the `engine` hashes in `pins/1.31.1.json`; letter case does not matter:
 
 ```sh
-sha256sum node_modules/tolvi/dist/1.31.1/wasm-simd/*   # in PowerShell, Get-FileHash
+sha256sum dist/1.31.1/wasm-simd/*       # Linux
+shasum -a 256 dist/1.31.1/wasm-simd/*   # macOS
+Get-FileHash dist/1.31.1/wasm-simd/*    # PowerShell
 ```
 
 ## Status
