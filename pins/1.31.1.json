@@ -8,7 +8,7 @@
   "engine": {
     "wasm-simd": {
       "ort-wasm-simd-threaded.mjs": "c26a1f9713067548a59f71f8d17ad5ad1be2e6ab4493b5e379be9ad648c74d5d",
-      "ort-wasm-simd-threaded.wasm": "262408184b8d1f8fad372c3f4d662d4cc6c7a4ce6bb8adf3e1aac9a3313b820e"
+      "ort-wasm-simd-threaded.wasm": "9cca09cdd4f2f0f94888f503470ac5f241bd03d3baa17d797931d4cf94c5cef9"
     }
   }
 }
