@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkPackage } from '../tools/prepack.mjs';
 import { targetVersions } from '../tools/target.mjs';
 
@@ -38,6 +40,16 @@ test('a changed byte is refused', () => {
   const { root, dir } = fixture();
   writeFileSync(join(dir, 'ort.wasm'), 'enginE');
   assert.throws(() => checkPackage(root), /ort\.wasm: expected [0-9a-f]{64}, got [0-9a-f]{64}/);
+});
+
+test('the script run through a link exits 1 on a missing engine file', () => {
+  const { root, dir } = fixture();
+  rmSync(join(dir, 'ort.wasm'));
+  cpSync(fileURLToPath(new URL('../tools', import.meta.url)), join(root, 'tools'), { recursive: true });
+  symlinkSync(root, `${root}-link`, 'junction');
+  const { status, stderr } = spawnSync(process.execPath, [join(`${root}-link`, 'tools', 'prepack.mjs')], { encoding: 'utf8' });
+  assert.match(stderr, /ort\.wasm: missing/);
+  assert.equal(status, 1);
 });
 
 test('the package lists every pinned engine file, the notices and nothing else', () => {
