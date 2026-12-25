@@ -1,8 +1,20 @@
 {
-  "name": "onnx-runtime",
-  "private": true,
+  "name": "tolvi",
+  "version": "0.1.0",
+  "description": "WebAssembly kernels for ONNX Runtime Web",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spjosyula/tolvi.git"
+  },
   "type": "module",
   "license": "MIT",
+  "files": [
+    "dist/1.31.1/wasm-simd/ort-wasm-simd-threaded.mjs",
+    "dist/1.31.1/wasm-simd/ort-wasm-simd-threaded.wasm",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.txt",
+    "README.md"
+  ],
   "scripts": {
     "test": "node --test test/"
   },
