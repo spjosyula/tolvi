@@ -42,6 +42,17 @@ test('a changed byte is refused', () => {
   assert.throws(() => checkPackage(root), /ort\.wasm: expected [0-9a-f]{64}, got [0-9a-f]{64}/);
 });
 
+test('a listed file with no pin is refused', () => {
+  const { root, dir } = fixture();
+  writeFileSync(join(dir, 'extra.wasm'), 'extra');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ files: ['dist/9.9.9/wasm-simd/extra.wasm'] }));
+  assert.throws(() => checkPackage(root), /extra\.wasm: expected undefined/);
+});
+
+test('npm runs the script before it packs', () => {
+  assert.equal(readJson('package.json').scripts.prepack, 'node tools/prepack.mjs');
+});
+
 test('the script run through a link exits 1 on a missing engine file', () => {
   const { root, dir } = fixture();
   rmSync(join(dir, 'ort.wasm'));
