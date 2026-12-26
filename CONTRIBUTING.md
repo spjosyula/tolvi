@@ -1,5 +1,19 @@
 # Contributing
 
+## Reporting a problem
+
+Open an issue with the model (repo and file), the browser and its version, the thread count, and what went wrong. An output that differs from stock by one bit is the most serious bug here; the one allowed difference is a NaN's payload or sign.
+
+## What is welcome
+
+- A new set, or an existing set carried to a new upstream version, with the proofs listed under "A set".
+- A fix, with a test that fails without it.
+- A speed claim, with its measurement: machine, browser, model file, number of rounds, and the comparison with the files in the `onnxruntime-web` package.
+
+## AI use
+
+Say in the pull request whether AI was used, for what, and with which tool and model. You must have read, understood and run every line yourself. The proofs are required either way.
+
 ## A set
 
 A set is one change to ONNX Runtime:
@@ -26,7 +40,7 @@ An exact set must ship:
 
 ## Adding a set
 
-Copy the layout of `sets/q4-matmul/`, then in this order:
+Copy the layout of `sets/q4-matmul/`, then in this order, in a POSIX shell (Git Bash on Windows):
 
 ```sh
 node tools/build.mjs <version> --tests                     # 1. the C++ test
