@@ -1,6 +1,8 @@
 # tolvi
 
-ONNX Runtime Web 1.31.1, rebuilt with CPU (WebAssembly) kernel changes that give the same output bits as the stock build. Stock here means the same source built here without the changes, not the files in the `onnxruntime-web` package.
+ONNX Runtime Web 1.31.1, rebuilt with CPU (WebAssembly) kernel changes that give the same output bits as the stock build. It is two files that replace the ones `onnxruntime-web` loads. On the two language models timed below, a generated token took 0.14 to 0.18 of the time it took with the files in the `onnxruntime-web` package.
+
+Stock here means the same source built here without the changes, not the files in the `onnxruntime-web` package.
 
 ## What changes
 
@@ -21,6 +23,26 @@ The engine gives every output element the same 32 bits as stock on the same mach
 
 At the shapes `q4-matmul` changes, stock allocates the whole unpacked matrix and throws if that fails; the engine allocates only its tiles, so it may succeed there.
 
+## Measured
+
+Time per generated token, these changes against the files in the `onnxruntime-web` 1.31.1 package, on the same model file. The tokens were the same in every round.
+
+| Model | File | Time per token, against npm | Tokens per second, npm | with the changes |
+|---|---|---|---|---|
+| `onnx-community/gemma-3-270m-it-ONNX` | `model_quantized.onnx`, 8-bit | 0.184 (0.180 to 0.187) | 2.68 | 14.44 |
+| `onnx-community/gemma-3-270m-it-ONNX` | `model_q4.onnx`, 4-bit | 0.149 (0.137 to 0.154) | 2.26 | 15.01 |
+| `onnx-community/LFM2-350M-ONNX` | `model_quantized.onnx`, 8-bit | 0.164 (0.163 to 0.175) | 4.46 | 27.25 |
+| `onnx-community/LFM2-350M-ONNX` | `model_q4.onnx`, 4-bit | 0.138 (0.137 to 0.140) | 3.65 | 26.39 |
+
+Median of 11 rounds (gemma) or 12 (LFM2) with its 95% interval. Chrome 159 headless on one laptop (Core Ultra 7 165H, Windows 11), 4 threads, a prompt of 23 tokens (gemma) or 27 (LFM2), 128 new tokens, the second reply on a loaded model. The library was the `latest` release of transformers.js, whose own `onnxruntime-web` is a development build from before 1.31.1; both sides had their two files replaced. The machine ran at two speeds during these runs, about a factor of two apart, cause not found, so compare tokens per second only within a model.
+
+- At 1 thread the 8-bit ratios were 0.169 (gemma) and 0.179 (LFM2).
+- The changed path runs only in `MatMulNBits` calls of at most 16 rows, as in token-by-token generation. A prompt pass or an encoder with more rows runs stock code, and so does a model with no `MatMulNBits` node. Many 8-bit files made for transformers.js use `MatMulInteger` instead.
+- The time to the first token of a reply is therefore not expected to fall, and on gemma it did not.
+- The heap after the reply was the same on gemma. On LFM2 it was 0.655 of npm's on the 8-bit file and 0.490 on the 4-bit file.
+- The comparison is with the same quantized file. An fp32 file can be faster than either: on gemma it was, on the npm files, in the one round timed, with 2.6 times the heap.
+- The pinned files were not timed themselves. The 8-bit rows come from a build whose `q4-matmul` source differs from this release's only in comments, the 4-bit rows from the build before the 8-bit path was added.
+
 ## Build and verify
 
 Needs an x86-64 machine with Docker, and Node 24 or later. Run these from a checkout of the repo. Each build takes a long time and keeps its state in a Docker volume.
@@ -37,7 +59,11 @@ Builds land in `dist/1.31.1/`; the engine is in `wasm-simd/`.
 
 ## Use
 
-Not on npm yet. Until it is, build the engine as above and copy the two files in `dist/1.31.1/wasm-simd/` to your site, here to `/engine/`.
+```sh
+npm install tolvi
+```
+
+Copy the two files in `node_modules/tolvi/dist/1.31.1/wasm-simd/` to your site, here to `/engine/`. A build as above gives the same two files in `dist/1.31.1/wasm-simd/`.
 
 Set both paths before the first session; with `wasm` alone the library can pair its own `.mjs` with this wasm. With transformers.js:
 
@@ -59,7 +85,7 @@ With `onnxruntime-web`, set the same object on `ort.env.wasm.wasmPaths`.
 - transformers.js caches these two files in the browser by URL, so use a new folder when you upgrade.
 - A bundler may still copy the library's own wasm into the build.
 
-To check the files, compare their SHA-256 with the `engine` hashes in `pins/1.31.1.json`; letter case does not matter:
+To check the files, compare their SHA-256 with the `engine` hashes in this repo's `pins/1.31.1.json`; letter case does not matter. From the folder that holds `dist/`:
 
 ```sh
 sha256sum dist/1.31.1/wasm-simd/*       # Linux
