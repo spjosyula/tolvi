@@ -2,6 +2,7 @@
   "name": "tolvi",
   "version": "0.1.0",
   "description": "WebAssembly kernels for ONNX Runtime Web",
+  "keywords": ["onnxruntime-web", "onnxruntime", "webassembly", "wasm", "transformers.js"],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/spjosyula/tolvi.git"
