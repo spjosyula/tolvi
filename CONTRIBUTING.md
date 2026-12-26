@@ -1,5 +1,7 @@
 # Contributing
 
+Stock means ONNX Runtime built here without the changes; the engine is the build with them.
+
 ## Reporting a problem
 
 Open an issue with the model (repo and file), the browser and its version, the thread count, and what went wrong. An output that differs from stock by one bit is the most serious bug here; the one allowed difference is a NaN's payload or sign.
