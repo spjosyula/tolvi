@@ -1,7 +1,7 @@
 {
   "name": "tolvi",
   "version": "0.1.0",
-  "description": "WebAssembly kernels for ONNX Runtime Web",
+  "description": "Drop-in WebAssembly files for ONNX Runtime Web: faster 4-bit and 8-bit text generation on CPU, same output bits",
   "keywords": ["onnxruntime-web", "onnxruntime", "webassembly", "wasm", "transformers.js"],
   "repository": {
     "type": "git",
