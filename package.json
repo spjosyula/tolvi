@@ -4,7 +4,7 @@
   "description": "WebAssembly kernels for ONNX Runtime Web",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/spjosyula/onnx-runtime.git"
+    "url": "git+https://github.com/spjosyula/tolvi.git"
   },
   "type": "module",
   "license": "MIT",

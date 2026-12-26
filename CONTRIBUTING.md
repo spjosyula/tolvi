@@ -61,6 +61,18 @@ node tools/exact.mjs <version>
 
 `--clean` removes every build tree in the Docker volume, stock's and the probe's too; the files in `dist/` stay.
 
+## A release
+
+With `dist/` built and equal to `pins/`, and `version` in `package.json` set and merged:
+
+```sh
+git switch main && git pull && git status   # must be clean: npm publishes the folder, not the tag
+npm pack --dry-run                          # runs the pin check and lists what will be published
+npm publish                                 # needs `npm login`; a version can never be published twice
+git tag v<package version>
+git push origin v<package version>
+```
+
 ## Commit messages
 
 One plain sentence saying what was chosen and over what:
