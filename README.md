@@ -77,7 +77,18 @@ node tools/exact.mjs 1.31.1                   # whole sessions, with against wit
 npm test                                      # the tools' own tests, no Docker
 ```
 
-The two files land in `dist/1.31.1/wasm-simd/`. To report a problem or add a set, see [CONTRIBUTING.md](CONTRIBUTING.md).
+The two files land in `dist/1.31.1/wasm-simd/`.
+
+The same bits can be checked in a browser without Docker or a build, with Node 26 and Chrome (set `CHROME_PATH` if it is not found):
+
+```sh
+node tools/browser.mjs 1.31.1                 # one 4-bit model, about 230 MB to download
+node tools/browser.mjs 1.31.1 --all           # also the four files under Measured, about 1.9 GB in all
+```
+
+It generates text in headless Chrome with these files and with npm's, at 4 threads and at 1, and requires the same tokens and the same bytes in every output tensor. Without a build it takes these files from npm. Models come from Hugging Face, each under its own licence.
+
+To report a problem or add a set, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## AI use
 

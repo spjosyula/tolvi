@@ -62,7 +62,7 @@ node tools/upstream.mjs --try <tag>   # does each set still apply, and did its m
 
 Both need `gh`, the GitHub CLI, signed in.
 
-Add `targets/<version>.json` and a `<version>/` folder in each set. The target needs every `build` hash (the image build prints the package list's hash when it differs from `apt_sha256`) and `emsdkDownloads`: each archive emsdk unpacks, with its URL and SHA-256. A set reported `ok` can be copied unchanged; one reported `review` needs its patch read against the new code first.
+Add `targets/<version>.json` and a `<version>/` folder in each set. The target needs every `build` hash (the image build prints the package list's hash when it differs from `apt_sha256`) and `emsdkDownloads`: each archive emsdk unpacks, with its URL and SHA-256. `tools/browser.mjs` needs the transformers.js release that brings this version, under `npm` in the target, and the hashes of npm's two files and of the two library files the page loads, under `npm` in `pins/<version>.json`. A set reported `ok` can be copied unchanged; one reported `review` needs its patch read against the new code first.
 
 ## Pull requests
 
@@ -83,6 +83,7 @@ With `dist/` built and equal to `pins/`, and `version` in `package.json` set and
 
 ```sh
 git switch main && git pull && git status   # must be clean: npm publishes the folder, not the tag
+node tools/browser.mjs <version> --all      # the same output bytes as npm's files, in Chrome
 npm pack --dry-run                          # runs the pin check and lists what will be published
 npm publish                                 # needs `npm login`; a version can never be published twice
 git tag v<package version>
