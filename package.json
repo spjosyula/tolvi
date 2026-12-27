@@ -1,6 +1,6 @@
 {
   "name": "tolvi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Drop-in WebAssembly files for ONNX Runtime Web: faster 4-bit and 8-bit text generation on CPU, same output bits",
   "keywords": ["onnxruntime-web", "onnxruntime", "webassembly", "wasm", "transformers.js"],
   "repository": {

@@ -15,15 +15,21 @@ Copy the two files in `node_modules/tolvi/dist/1.31.1/wasm-simd/` to your site, 
 ```js
 import { env } from '@huggingface/transformers';
 
+const version = env.backends.onnx.versions.web;
+if (version !== '1.31.1') console.warn(`tolvi is made for onnxruntime-web 1.31.1, not ${version}`);
+
 env.backends.onnx.wasm.wasmPaths = {
   mjs:  '/engine/ort-wasm-simd-threaded.mjs',
   wasm: '/engine/ort-wasm-simd-threaded.wasm',
 };
 ```
 
-With `onnxruntime-web` alone, set the same object on `ort.env.wasm.wasmPaths`.
+To try it without installing, put `https://cdn.jsdelivr.net/npm/tolvi@0.1/dist/1.31.1/wasm-simd/` in place of `/engine/`. Checked with transformers.js; for a real site, copy the files.
 
-- The library must bring `onnxruntime-web` 1.31.1; nothing detects another version. `npm ls onnxruntime-web` shows it. Today transformers.js brings it only in its `next` release.
+With `onnxruntime-web` alone, check `ort.env.versions.web` and set the same object on `ort.env.wasm.wasmPaths`.
+
+- Made for `onnxruntime-web` 1.31.1; only the check above reports another version. `npm ls onnxruntime-web` shows it. transformers.js brings it in its `next` release.
+- The stable release of transformers.js brings an older build. There, three models gave the same tokens with these files as with its own, but not the same bits: that older build's own output differs from 1.31.1.
 - CPU only. WebGPU and WebNN do not work with these files.
 - Threads need a cross-origin isolated page (COOP and COEP headers).
 
@@ -40,7 +46,7 @@ Time per generated token against the files in the `onnxruntime-web` package, sam
 
 Median of 11 or 12 rounds with its 95% interval, Chrome 159 on one laptop (Core Ultra 7 165H), 4 threads, 128 new tokens.
 
-- The gain is in token-by-token generation: `MatMulNBits` calls of at most 16 rows. A prompt pass or an encoder with more rows runs stock code, so the first token is not faster.
+- The gain is in token-by-token generation: `MatMulNBits` calls of at most 16 rows. A prompt pass or an encoder with more rows runs stock code, so the first token gains much less, or nothing.
 - A model with no `MatMulNBits` node gains nothing. Many 8-bit files use `MatMulInteger` instead.
 - These rows were timed on earlier builds with the same kernel code, not on the published files.
 
