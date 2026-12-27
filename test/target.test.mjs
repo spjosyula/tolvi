@@ -1,9 +1,10 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadTarget, newest, targetVersions } from '../tools/target.mjs';
 import { readFileSync } from 'node:fs';
 
 const HASH = /^[0-9a-f]{64}$/;
+const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 
 test('every target is complete', () => {
   for (const version of targetVersions()) {
@@ -33,7 +34,25 @@ test('an unknown target names the ones that exist', () => {
 });
 
 test('the README names the newest target and no other version', () => {
-  const versions = readFileSync(new URL('../README.md', import.meta.url), 'utf8').match(/\b\d+\.\d+\.\d+\b/g) ?? [];
+  const versions = readme.match(/\b\d+\.\d+\.\d+\b/g) ?? [];
   assert.ok(versions.length);
   for (const v of versions) assert.equal(v, newest(targetVersions()));
+});
+
+test('the code in the README sets both paths and warns about every version but its target', () => {
+  const code = readme.match(/```js\n(.*?)```/s)[1].replace(/^import .*\n/, '');
+  const warnings = (web) => {
+    const onnx = { versions: { web }, wasm: {} };
+    const warn = mock.fn();
+    new Function('env', 'console', code)({ backends: { onnx } }, { warn });
+    assert.deepEqual(Object.keys(onnx.wasm.wasmPaths), ['mjs', 'wasm']);
+    return warn.mock.calls.map((c) => c.arguments.join(' '));
+  };
+  const target = newest(targetVersions());
+  assert.deepEqual(warnings(target), []);
+  for (const web of ['1.31.0-dev.20260914-8d85527a0', `${target}-dev`, `${target}0`, '99.0.0', undefined, 'garbage']) {
+    const [text, ...more] = warnings(web);
+    assert.ok(text?.includes(target) && text.includes(String(web)), `${web}: ${text}`);
+    assert.deepEqual(more, []);
+  }
 });
