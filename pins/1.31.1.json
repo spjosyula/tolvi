@@ -10,5 +10,15 @@
       "ort-wasm-simd-threaded.mjs": "c26a1f9713067548a59f71f8d17ad5ad1be2e6ab4493b5e379be9ad648c74d5d",
       "ort-wasm-simd-threaded.wasm": "9cca09cdd4f2f0f94888f503470ac5f241bd03d3baa17d797931d4cf94c5cef9"
     }
+  },
+  "npm": {
+    "dist": {
+      "ort-wasm-simd-threaded.mjs": "30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3",
+      "ort-wasm-simd-threaded.wasm": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d"
+    },
+    "lib": {
+      "@huggingface/transformers/dist/transformers.web.js": "0f3fd0ce07a6c209633ed33cdd0fedf1349b556e8f3bf31586fd824d582f709e",
+      "onnxruntime-web/dist/ort.webgpu.bundle.min.mjs": "c90275ffcd0e74e8929f527840ce9339399bfd45f11a74887e4b81a893907b70"
+    }
   }
 }
