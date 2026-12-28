@@ -56,3 +56,20 @@ test('the code in the README sets both paths and warns about every version but i
     assert.deepEqual(more, []);
   }
 });
+
+test('the WebGPU code in the README sets the same paths, and only without an adapter', async () => {
+  const [usage, webgpu] = [...readme.matchAll(/```js\n(.*?)```/gs)].map((m) => m[1].replace(/^import .*\n/, ''));
+  const AsyncFunction = (async () => {}).constructor;
+  const run = async (code, navigator) => {
+    const onnx = { versions: { web: newest(targetVersions()) }, wasm: {} };
+    const device = await new AsyncFunction('env', 'navigator', code)({ backends: { onnx } }, navigator);
+    return { device, wasm: onnx.wasm };
+  };
+  const { wasm } = await run(usage);
+  assert.deepEqual(Object.keys(wasm.wasmPaths), ['mjs', 'wasm']);
+  const setup = (navigator) => run(`${webgpu}return device;`, navigator);
+  assert.deepEqual(await setup({ gpu: { requestAdapter: async () => ({}) } }), { device: 'webgpu', wasm: {} });
+  assert.deepEqual(await setup({ gpu: { requestAdapter: async () => null } }), { device: 'wasm', wasm });
+  assert.deepEqual(await setup({}), { device: 'wasm', wasm });
+  assert.deepEqual(await setup({ gpu: { requestAdapter: () => Promise.reject(new Error('no')) } }), { device: 'wasm', wasm });
+});

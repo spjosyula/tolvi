@@ -28,10 +28,27 @@ To try it without installing, put `https://cdn.jsdelivr.net/npm/tolvi@0.1/dist/1
 
 With `onnxruntime-web` alone, check `ort.env.versions.web` and set the same object on `ort.env.wasm.wasmPaths`.
 
-- Made for `onnxruntime-web` 1.31.1; only the check above reports another version. `npm ls onnxruntime-web` shows it. transformers.js brings it in its `next` release.
-- The stable release of transformers.js brings an older build. There, three models gave the same tokens with these files as with its own, but not the same bits: that older build's own output differs from 1.31.1.
-- CPU only. WebGPU and WebNN do not work with these files.
+- Made for `onnxruntime-web` 1.31.1; only the check above reports another version. `npm ls onnxruntime-web` shows it. transformers.js 4.4 brings it.
+- transformers.js 4.3 brings an older build. There, three models gave the same tokens with these files as with its own, but not the same bits: that older build's own output differs from 1.31.1.
+- CPU only; see With WebGPU. WebNN does not work with these files.
 - Threads need a cross-origin isolated page (COOP and COEP headers).
+
+### With WebGPU
+
+These files have no WebGPU in them. With the paths set, a model on `webgpu` alone fails to load, and one with a CPU fallback (`device: 'auto'`, or `['webgpu', 'wasm']` in `onnxruntime-web`) runs on the CPU with only a console warning. If your app uses WebGPU when the browser has it, put this in place of the assignment above, so the paths are set only when it has not:
+
+```js
+const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+if (!adapter) {
+  env.backends.onnx.wasm.wasmPaths = {
+    mjs:  '/engine/ort-wasm-simd-threaded.mjs',
+    wasm: '/engine/ort-wasm-simd-threaded.wasm',
+  };
+}
+const device = adapter ? 'webgpu' : 'wasm';
+```
+
+Pass `device` to `pipeline()` or `from_pretrained()`. A page or worker loads one engine. If it starts on WebGPU and falls back to the CPU later, it runs without these files.
 
 ## Measured
 

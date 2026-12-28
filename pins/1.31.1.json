@@ -17,7 +17,7 @@
       "ort-wasm-simd-threaded.wasm": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d"
     },
     "lib": {
-      "@huggingface/transformers/dist/transformers.web.js": "0f3fd0ce07a6c209633ed33cdd0fedf1349b556e8f3bf31586fd824d582f709e",
+      "@huggingface/transformers/dist/transformers.web.js": "0cd0a3e49d4db733affb3cce818a913124d31363f307b70e91f780bb2536b781",
       "onnxruntime-web/dist/ort.webgpu.bundle.min.mjs": "c90275ffcd0e74e8929f527840ce9339399bfd45f11a74887e4b81a893907b70"
     }
   }
