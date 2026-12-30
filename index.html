@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tolvi, measured in your browser</title>
+<meta name="description" content="Runs a small language model with the stock onnxruntime-web files and with tolvi, and compares speed and tokens on your own computer.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net blob: 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; style-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --text: #1c1c1a; --soft: #5d5d57; --page: #fbfbf9; --line: #d5d5ce; --accent: #1d5f8a; --bad: #a32a1c; }
+@media (prefers-color-scheme: dark) {
+  :root { --text: #e8e8e3; --soft: #a3a39b; --page: #171716; --line: #3b3b38; --accent: #86bfe4; --bad: #f0907f; }
+}
+body { max-width: 46rem; margin: 0 auto; padding: 2rem 1rem 4rem; background: var(--page); color: var(--text); font: 1rem/1.55 system-ui, sans-serif; }
+h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 1rem; }
+h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
+h3 { font-size: 1rem; margin: 0 0 .4rem; }
+a { color: var(--accent); }
+ul { padding-left: 1.2rem; }
+li { margin: .3rem 0; }
+button { font: inherit; font-weight: 600; padding: .6rem 1.2rem; border: 0; border-radius: .3rem; background: var(--accent); color: var(--page); cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+progress { width: 100%; accent-color: var(--accent); }
+#status { min-height: 1.55em; }
+.outputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+.outputs p { min-height: 14em; margin: 0; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: .3rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+table { width: 100%; margin-top: 1.5rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: .4rem .5rem .4rem 0; border-bottom: 1px solid var(--line); text-align: left; }
+th { color: var(--soft); font-weight: 600; }
+td { height: 1.55em; }
+#same { font-weight: 600; }
+.bad { color: var(--bad); }
+#result { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+<h1>tolvi, measured in your browser</h1>
+<p><a href="https://github.com/spjosyula/tolvi">tolvi</a> is two files that replace the ones <code>onnxruntime-web</code> 1.31.1 loads. They are meant to make text generation with 4-bit and 8-bit models faster on the CPU, with the same output. This page checks that on your computer: it runs one small language model with the stock files and with tolvi, and compares the speed and the tokens.</p>
+
+<h2>Before you start</h2>
+<ul>
+<li>It downloads about <span id="download-size"></span> MB, of which <span id="model-size"></span> MB is the model. <span id="keep">Your browser keeps the files for the next visit.</span></li>
+<li>It is made for a laptop or desktop. The whole model is held in memory while it runs, so a phone may run out of memory and reload the page.</li>
+<li>It runs the model four times. On a slow computer that can take a few minutes. Keep this tab in front.</li>
+<li>It will use <span id="threads"></span></li>
+</ul>
+<p><button id="start" type="button" disabled>Download and run</button></p>
+<p id="status" role="status"></p>
+<progress id="progress" value="0" aria-label="Loading" hidden></progress>
+<noscript><p>The test needs JavaScript.</p></noscript>
+
+<section id="summary" hidden>
+<h2>Result</h2>
+<p id="same"></p>
+<p id="speed"></p>
+<p id="first"></p>
+<p id="noise"></p>
+<p id="files"></p>
+</section>
+
+<h2>The runs</h2>
+<p>Prompt: <q id="prompt"></q></p>
+<div class="outputs">
+<div><h3>Stock onnxruntime-web</h3><p id="stock"></p></div>
+<div><h3>tolvi</h3><p id="tolvi"></p></div>
+</div>
+<table>
+<thead><tr><th scope="col">Run</th><th scope="col">Files</th><th scope="col">First token</th><th scope="col">Tokens per second</th></tr></thead>
+<tbody id="runs"></tbody>
+</table>
+
+<h2>How it measures</h2>
+<ul>
+<li>The order is tolvi, stock, stock, tolvi. A computer that slows down as it warms up then affects both sides about equally, and work the browser does once after the download, such as saving the files, falls on the tolvi side.</li>
+<li>Each run starts from nothing in its own worker, loads the model, and generates a few tokens that are not counted. Loading is not counted either.</li>
+<li>Time to first token includes reading the whole prompt. Tokens per second counts the tokens after that.</li>
+<li>Both sides use the same model file, thread count and version of <a href="https://github.com/huggingface/transformers.js">transformers.js</a>, and always pick the most likely token. The text is cut off at a fixed length.</li>
+<li>Both sides use the plain CPU engine. transformers.js loads a larger build by default, which can also use the GPU; this page does not test that one.</li>
+<li>The page compares token ids. The stricter check, on every bit of the output, is <a href="https://github.com/spjosyula/tolvi#what-exact-means">in the repository</a>.</li>
+</ul>
+<p>The model is <a id="model"></a>, licence <span id="licence"></span>. It is very small, so expect simple text with mistakes. Other models gain more or less, and a model without <code>MatMulNBits</code> nodes gains nothing.</p>
+
+<h2>Privacy</h2>
+<p>The model runs on your computer, and the text and timings stay there. This page has no analytics and sets no cookies. Your browser downloads the library and the engine files from <code>cdn.jsdelivr.net</code>, and the model from <code>huggingface.co</code> and its file servers under <code>hf.co</code>. Those hosts, and the one that serves this page, see your IP address and what you download.</p>
+
+<p>Something wrong? <a href="https://github.com/spjosyula/tolvi/issues">Open an issue</a>.</p>
+</main>
+<pre id="result" hidden></pre>
+<script type="module" src="demo.js"></script>
+</body>
+</html>
