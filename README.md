@@ -57,15 +57,16 @@ Time per generated token against the files in the `onnxruntime-web` package, sam
 | Model | File | Time per token, as a fraction of npm's | Tokens per second, npm | tolvi |
 |---|---|---|---|---|
 | `onnx-community/gemma-3-270m-it-ONNX` | `model_quantized.onnx`, 8-bit | 0.184 (0.180 to 0.187) | 2.68 | 14.44 |
-| `onnx-community/gemma-3-270m-it-ONNX` | `model_q4.onnx`, 4-bit | 0.149 (0.137 to 0.154) | 2.26 | 15.01 |
-| `onnx-community/LFM2-350M-ONNX` | `model_quantized.onnx`, 8-bit | 0.164 (0.163 to 0.175) | 4.46 | 27.25 |
-| `onnx-community/LFM2-350M-ONNX` | `model_q4.onnx`, 4-bit | 0.138 (0.137 to 0.140) | 3.65 | 26.39 |
+| `onnx-community/gemma-3-270m-it-ONNX` | `model_q4.onnx`, 4-bit | 0.144 (0.142 to 0.149) | 4.79 | 33.13 |
+| `onnx-community/LFM2-350M-ONNX` | `model_quantized.onnx`, 8-bit | 0.163 (0.161 to 0.164) | 4.43 | 27.27 |
+| `onnx-community/LFM2-350M-ONNX` | `model_q4.onnx`, 4-bit | 0.137 (0.136 to 0.139) | 3.65 | 26.70 |
 
-Median of 11 or 12 rounds with its 95% interval, Chrome 159 on one laptop (Core Ultra 7 165H), 4 threads, 128 new tokens.
+Median of 34 rounds with its 95% interval, the published files, a pre-release of transformers.js 4.4, Chrome 159 on one laptop (Core Ultra 7 165H), 4 threads, 128 new tokens. npm's files are the plain `ort-wasm-simd-threaded` pair, not the asyncify pair transformers.js loads by default. Rounds in which the laptop ran below its full speed were left out (9 of 111).
 
 - The gain is in token-by-token generation: `MatMulNBits` calls of at most 16 rows. A prompt pass or an encoder with more rows runs stock code, so the first token gains much less, or nothing.
 - A model with no `MatMulNBits` node gains nothing. Many 8-bit files use `MatMulInteger` instead.
-- These rows were timed on earlier builds with the same kernel code, not on the published files.
+- The gemma-3-270m 8-bit row was timed on an earlier build with the same kernel code, not on the published files, in 11 or 12 rounds.
+- On gemma-3-270m, `model_q4.onnx`, with 4 threads, the first token of a 138-token prompt after a warm-up took 1.008 (1.003 to 1.012) of npm's time.
 
 ## What changes
 
