@@ -24,7 +24,7 @@ env.backends.onnx.wasm.wasmPaths = {
 };
 ```
 
-To try it without installing, put `https://cdn.jsdelivr.net/npm/tolvi@0.1/dist/1.31.1/wasm-simd/` in place of `/engine/`. Checked with transformers.js; for a real site, copy the files.
+To try it without installing, put `https://cdn.jsdelivr.net/npm/tolvi@0.2/dist/1.31.1/wasm-simd/` in place of `/engine/`. Checked with transformers.js; for a real site, copy the files.
 
 With `onnxruntime-web` alone, check `ort.env.versions.web` and set the same object on `ort.env.wasm.wasmPaths`.
 
@@ -64,16 +64,29 @@ Time per generated token against the files in the `onnxruntime-web` package, sam
 Median of 34 rounds with its 95% interval, the published files, a pre-release of transformers.js 4.4, Chrome 159 on one laptop (Core Ultra 7 165H), 4 threads, 128 new tokens. npm's files are the plain `ort-wasm-simd-threaded` pair, not the asyncify pair transformers.js loads by default. Rounds in which the laptop ran below its full speed were left out (9 of 111).
 
 - The gain is in token-by-token generation: `MatMulNBits` calls of at most 16 rows. A prompt pass or an encoder with more rows runs stock code, so the first token gains much less, or nothing.
-- A model with no `MatMulNBits` node gains nothing. Many 8-bit files use `MatMulInteger` instead.
+- A file gains if it has `MatMulNBits` nodes, or an 8-bit vocabulary table read through `DequantizeLinear` into `MatMul`. Files that use `MatMulInteger` instead gain nothing.
 - The gemma-3-270m 8-bit row was timed on an earlier build with the same kernel code, not on the published files, in 11 or 12 rounds.
 - On gemma-3-270m, `model_q4.onnx`, with 4 threads, the first token of a 138-token prompt after a warm-up took 1.008 (1.003 to 1.012) of npm's time.
+
+Published 8-bit decoders, with no conversion. Time of one decoder step for a later token, against npm's files, same model file, same output bytes.
+
+| Model | File | 1 thread | 4 threads |
+|---|---|---|---|
+| `onnx-community/whisper-base` | `decoder_model_merged_quantized.onnx` | 0.698 (0.695 to 0.702) | 0.526 (0.519 to 0.531) |
+| `HuggingFaceTB/SmolLM2-135M-Instruct` | `model_quantized.onnx` | 0.718 (0.712 to 0.727) | 0.526 (0.523 to 0.529) |
+
+Median of 16 or 17 rounds with its sign-test interval, `onnxruntime-web` alone, Chrome 159 on the same laptop. The decoder step only, on a made-up encoder output: not a whole transcription. Rounds in which the laptop ran below its full speed were left out.
+
+- Starting a session took 1.05 to 1.07 of npm's time. Start plus the first step took 0.96 to 1.02.
+- Whisper base and tiny.en hold more memory right after session start (base, one reading at 1 thread: 269 MiB against 224) and less after the first token (269 against 325).
+- Nothing on these two models was slower. Of seven small made-up layers, one (768 to 320, 8 rows, 4 threads) read 1.06 (0.97 to 1.10) of npm's time.
 
 ## What changes
 
 Each change is a set in `sets/<name>/`; its `set.json` has the details.
 
 - `q4-matmul`: `MatMulNBits` unpacks 4-bit and 8-bit weights one small block at a time, instead of the whole matrix on every call.
-- `lm-head`: three operators in this project's own domain, `tolvi`, that multiply against a vocabulary table in place. Only models that use them are affected.
+- `lm-head`: three operators in this project's own domain, `tolvi`, that multiply against a vocabulary table in place. When a session starts, the engine replaces each `DequantizeLinear` of a constant 8-bit table followed by `MatMul` with one of them, so published 8-bit decoders need no conversion.
 
 ## What exact means
 
