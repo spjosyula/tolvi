@@ -32,7 +32,7 @@ sets/q4-matmul/
     models.sha256           what the generator must write
 ```
 
-- `mirrors` are the upstream files whose arithmetic the set reproduces. A change to any of them flags the set for review.
+- `mirrors` are the upstream files the set depends on: the arithmetic it reproduces and the code it changes or relies on. A change to any of them flags the set for review.
 - `tier` is `exact` or `fast`. Builds, tests and checks cover only `exact` sets. No `fast` set exists yet.
 
 An exact set must ship:
