@@ -1,0 +1,25 @@
+diff --git a/onnxruntime/core/session/inference_session.cc b/onnxruntime/core/session/inference_session.cc
+index 9227930..c9b3846 100644
+--- a/onnxruntime/core/session/inference_session.cc
++++ b/onnxruntime/core/session/inference_session.cc
+@@ -61,6 +61,7 @@
+ #endif
+ #include "core/optimizer/layout_transformation/layout_transformation.h"
+ #include "core/optimizer/insert_cast_transformer.h"
++#include "core/optimizer/lm_head_u8_rewrite.h"
+ #include "core/optimizer/qdq_transformer/ensure_unique_dq_for_node_unit.h"
+ #include "core/optimizer/rule_based_graph_transformer.h"
+ #include "core/optimizer/selectors_actions/selector_action_transformer_apply_contexts.h"
+@@ -2076,6 +2077,12 @@ common::Status InferenceSession::TransformGraph(onnxruntime::Graph& graph, bool
+     ORT_RETURN_IF_ERROR_SESSIONID_(apply_transformer_once(copy_transformer, *session_logger_, graph));
+   }
+ 
++  // tolvi: DequantizeLinear(constant uint8 table) -> MatMul becomes LmHeadU8; see lm_head_u8_rewrite.h.
++  if (session_options_.graph_optimization_level >= TransformerLevel::Level1 &&
++      session_options_.optimized_model_filepath.empty() && !emit_plain_compile_only_model) {
++    ORT_RETURN_IF_ERROR_SESSIONID_(apply_transformer_once(LmHeadU8Rewrite{}, *session_logger_, graph));
++  }
++
+ #ifdef ENABLE_TRAINING
+   // Enable memory optimizations.
+   // Only applicable for training scenarios.
