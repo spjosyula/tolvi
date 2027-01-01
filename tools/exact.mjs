@@ -14,7 +14,7 @@ import { listSets, loadTarget } from './target.mjs';
 // - `levels`: a list to run it at, in place of LEVELS.
 // - `options`: more session options, such as extra or freeDimensionOverrides.
 // - `sessions`: how many sessions to hold at once; each does every run and is released before the next one runs.
-// - `fails`: both sides must fail, each with this text in its error.
+// - `fails`: both sides must fail, each with this text in its error, or, as { stock, engine }, each with its own.
 // - `probe`: the path the probe build must take: a value of PROBES, or 'stock' for none of them. Checked with
 //   1 thread, at the vector's `levels` or at level all.
 // A set lists its models in files.json as { "generator", "manifest" }: the generator runs in the build container and
@@ -59,10 +59,13 @@ function compareSides(stock, engine) {
   return ['dims differ', 'differs', 'NaN payload'].find((c) => found.includes(c)) ?? 'equal';
 }
 
+// The text that the error of `side`, 'stock' or 'engine', must hold.
+const expected = ({ fails }, side) => fails[side] ?? fails;
+
 function probePath(v, { error }) {
   const hit = Object.keys(PROBES).find((message) => error?.includes(message));
   if (hit) return PROBES[hit];
-  return !error || (v.fails && error.includes(v.fails)) ? 'stock' : `error: ${firstLine(error)}`;
+  return !error || (v.fails && error.includes(expected(v, 'engine'))) ? 'stock' : `error: ${firstLine(error)}`;
 }
 
 // Whether vector `v` passes. `results` is a list of { at, stock, engine }, `probes` of { at, result }.
@@ -81,10 +84,11 @@ export function verdict(v, results, probes) {
     ok = classes.length === 1 && classes[0] === 'differs';
     text = ok ? 'differs, as a control must' : `control gave ${classes.map((c) => `${c} at ${seen.get(c)}`).join('; ')}`;
   } else if (v.fails) {
-    const expected = ({ error }) => error?.includes(v.fails);
-    const bad = results.find(({ stock, engine }) => !expected(stock) || !expected(engine));
+    const [onStock, onEngine] = ['stock', 'engine'].map((side) => expected(v, side));
+    const bad = results.find(({ stock, engine }) => !stock.error?.includes(onStock) || !engine.error?.includes(onEngine));
+    const rule = onStock === onEngine ? `both must fail with "${onStock}"` : `stock must fail with "${onStock}", the engine with "${onEngine}"`;
     ok = !bad;
-    text = bad ? `${compareSides(bad.stock, bad.engine)} at ${bad.at} (both must fail with "${v.fails}")` : classes.join('; ');
+    text = bad ? `${compareSides(bad.stock, bad.engine)} at ${bad.at} (${rule})` : classes.join('; ');
   } else {
     const bad = classes.find((c) => c !== 'equal' && c !== 'NaN payload');
     ok = !bad;

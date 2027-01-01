@@ -4,12 +4,16 @@
 // LmHeadF32's and LmHeadU8's arithmetic against MLAS itself, bit for bit.
 // - LmHeadF32 against what FusedMatMul(transB=1, alpha=1) runs once its B has been pre-packed:
 //   MlasGemmPackB(CblasTrans) then MlasGemmBatch with BIsPacked.
-// - LmHeadU8 as the kernel runs it (one row on the panels, more rows through Stock()) against what MatMul runs on the
-//   dequantized table as a runtime fp32 B: MlasGemmBatch(NoTrans, NoTrans), which takes the GEMV kernel for M == 1.
-// - One row over a sweep of shapes, pool sizes and task counts, and TasksFor() against the parts MLAS makes.
-// - Stock()'s dequantized table against the plain expression, with a guard after it; PackPanels() against its layout.
-// - LmHeadF32's K-block order with the wrong block size, and the panels without Tails(), which must be reported as
-//   different: the check can fail.
+// - LmHeadU8 as the kernel runs it (one row on the panels, more rows through Slices() or Stock()) against what MatMul
+//   runs on the dequantized table as a runtime fp32 B: MlasGemmBatch(NoTrans, NoTrans), which takes the GEMV kernel
+//   for M == 1.
+// - One row over a sweep of shapes, pool sizes and task counts, many rows over another, and TasksFor() against the
+//   parts MLAS makes.
+// - UseSliced() against a table worked out by hand: taking Stock() by mistake shows in no output, as it is MLAS itself.
+// - Stock()'s dequantized table against the plain expression, with a guard after it; PackPanels() against its layout,
+//   and back.
+// - LmHeadF32's K-block order with the wrong block size, the panels without Tails(), and Slices() on shapes UseSliced()
+//   refuses, which must be reported as different: the check can fail.
 // Built with emscripten against an engine build's own libonnxruntime_mlas.a and run under node. Prints PASS or the
 // first differing element, and exits 1 if any check fails.
 #include "core/mlas/inc/mlas.h"
@@ -27,9 +31,9 @@
 #include <vector>
 
 // MLAS asks the engine's thread pool for its degree of parallelism (MlasGetMaximumThreadCount, mlasi.h:2057-2067) and
-// splits a product into that many parts or fewer. Here it gets `test_dop`, and the parts run one after another on this
-// thread, with no pool (MlasTrySimpleParallel, threading.cpp:61-95; TrySimpleParallelFor, threadpool.h:296-306) or
-// with `test_pool`, which notes how many there were. That gives the bits a pool of that size gives: each part is a
+// splits a product into that many parts or fewer. Here it gets 1 with no pool, as in the engine
+// (threadpool.cc:644-656), and `test_dop` with `test_pool`, which runs the parts one after another on this thread and
+// notes how many there were (threading.cpp:61-95). That gives the bits a pool of that size gives: each part is a
 // range of rows or columns fixed by its thread index alone, computed with buffers of its own on its own stack and
 // written only to its own outputs, and K is never split (sgemm.cpp:1096-1097, 1456-1511, 1545-1596).
 namespace onnxruntime {
@@ -41,7 +45,7 @@ class ThreadPool {
   static int DegreeOfParallelism(const ThreadPool*);
   void SimpleParallelFor(std::ptrdiff_t total, const std::function<void(std::ptrdiff_t)>& fn);
 } test_pool;
-int ThreadPool::DegreeOfParallelism(const ThreadPool*) { return test_dop; }
+int ThreadPool::DegreeOfParallelism(const ThreadPool* tp) { return tp ? test_dop : 1; }
 void ThreadPool::SimpleParallelFor(std::ptrdiff_t total, const std::function<void(std::ptrdiff_t)>& fn) {
   test_parts = static_cast<size_t>(total);
   for (std::ptrdiff_t i = 0; i < total; ++i) fn(i);
@@ -190,8 +194,14 @@ int CheckF32Blocks(size_t M, size_t N, size_t K) {
                      });
 }
 
-// An 8-bit table in LmHeadU8's layout (16-column panels, padding columns filled with noise that must be ignored) and
-// the same table dequantized to K x N floats, as MatMul would see it.
+// Where LmHeadU8's layout keeps the table's row k, column j: panels of 16 columns, the last one N % 16 wide if that is
+// not 0.
+size_t At(size_t N, size_t K, size_t k, size_t j) {
+  const size_t p = j / 16;
+  return p * K * 16 + k * std::min(size_t{16}, N - p * 16) + j % 16;
+}
+
+// An 8-bit table in that layout, K x N bytes, and the same table dequantized to K x N floats, as MatMul would see it.
 struct U8Case {
   size_t M, N, K;
   int32_t zp;
@@ -201,21 +211,17 @@ struct U8Case {
 };
 
 U8Case MakeU8(size_t M, size_t N, size_t K, int32_t zp, float scale, bool zero_row) {
-  constexpr size_t kPanel = lm_head_u8_math::kPanel;
-  U8Case c{M, N, K, zp, scale, std::vector<float>(M * K), std::vector<float>(K * N),
-           std::vector<uint8_t>((N + kPanel - 1) / kPanel * K * kPanel)};
+  U8Case c{M, N, K, zp, scale, std::vector<float>(M * K), std::vector<float>(K * N), std::vector<uint8_t>(K * N)};
   for (auto& x : c.a) x = Value();
   for (auto& x : c.b) x = static_cast<uint8_t>(Next());
   if (zero_row) {  // row 0 all +0, every third column all q = 0 below a positive zero point: each product there is -0
     for (size_t k = 0; k < K; ++k) c.a[k] = 0.0f;
     for (size_t j = 0; j < N; j += 3)
-      for (size_t k = 0; k < K; ++k) c.b[(j / kPanel) * K * kPanel + k * kPanel + j % kPanel] = 0;
+      for (size_t k = 0; k < K; ++k) c.b[At(N, K, k, j)] = 0;
   }
   for (size_t k = 0; k < K; ++k)
-    for (size_t j = 0; j < N; ++j) {
-      const uint8_t q = c.b[(j / kPanel) * K * kPanel + k * kPanel + j % kPanel];
-      c.w[k * N + j] = static_cast<float>(static_cast<int32_t>(q) - zp) * scale;
-    }
+    for (size_t j = 0; j < N; ++j)
+      c.w[k * N + j] = static_cast<float>(static_cast<int32_t>(c.b[At(N, K, k, j)]) - zp) * scale;
   return c;
 }
 
@@ -248,10 +254,23 @@ std::vector<float> OneRow(const U8Case& c, size_t tasks, bool tails = true) {
   return got;
 }
 
+// Many rows as lm_head_u8.cc computes them in slices on a pool of test_dop, whether UseSliced() says so or not.
+std::vector<float> SlicedRows(const U8Case& c) {
+  const size_t dop = static_cast<size_t>(onnxruntime::concurrency::test_dop), slices = c.N / lm_head_u8_math::kSlice;
+  const size_t tasks = std::min(lm_head_u8_math::TasksFor(c.M, c.N, c.K, dop), slices);
+  const lm_head_u8_math::Dequant dq = lm_head_u8_math::DequantOf(c.zp, c.scale);
+  std::vector<float> got(c.M * c.N, -7.0f), w(c.K * lm_head_u8_math::kSliceMax, 7.0f);
+  for (size_t t = 0; t < tasks; ++t)
+    lm_head_u8_math::Slices(c.a.data(), c.b.data(), got.data(), c.M, c.N, c.K, dq, w.data(), slices * t / tasks,
+                            slices * (t + 1) / tasks);
+  return got;
+}
+
 // LmHeadU8 as lm_head_u8.cc computes it on a pool of test_dop.
 std::vector<float> U8Kernel(const U8Case& c) {
   const size_t dop = static_cast<size_t>(onnxruntime::concurrency::test_dop);
-  if (c.M == 1) return OneRow(c, lm_head_u8_math::TasksFor(c.N, c.K, dop));
+  if (c.M == 1) return OneRow(c, lm_head_u8_math::TasksFor(1, c.N, c.K, dop));
+  if (lm_head_u8_math::UseSliced(c.M, c.N, c.K, dop)) return SlicedRows(c);
   std::vector<float> got(c.M * c.N, -7.0f), w(c.K * c.N, 7.0f);
   lm_head_u8_math::Stock(c.a.data(), c.b.data(), got.data(), c.M, c.N, c.K, c.zp, c.scale, w.data(),
                          &onnxruntime::concurrency::test_pool);
@@ -271,7 +290,7 @@ int CheckU8(size_t M, size_t N, size_t K, int32_t zp, float scale, bool zero_row
 // from MLAS somewhere, so the check can fail.
 int SweepU8() {
   const size_t Ks[] = {1, 5, 64, 128, 129, 160, 256, 500, 512, 513, 1024};
-  const size_t Ns[] = {1, 3, 15, 16, 17, 32, 48, 64, 65, 96, 128, 192, 256, 1003, 2048, 2050};
+  const size_t Ns[] = {1, 3, 15, 16, 17, 20, 32, 48, 64, 65, 96, 128, 192, 256, 1003, 1004, 2048, 2050};
   const int dops[] = {1, 2, 4, 6, 8};
   const struct { int32_t zp; float scale; } dq[] = {{131, 0.0123f}, {0, -0.75f}, {255, 1e-3f}};
   size_t cases = 0, bad = 0, untailed = 0, i = 0;
@@ -284,7 +303,7 @@ int SweepU8() {
         onnxruntime::concurrency::test_dop = dop;
         const std::vector<float> ref = U8Mlas(c);
         const size_t parts = onnxruntime::concurrency::test_parts;
-        const size_t threads = static_cast<size_t>(dop), tasks = lm_head_u8_math::TasksFor(N, K, threads);
+        const size_t threads = static_cast<size_t>(dop), tasks = lm_head_u8_math::TasksFor(1, N, K, threads);
         if (tasks != parts && ++bad <= 20)
           std::printf("FAIL u8 sweep N=%zu K=%zu dop=%d: MLAS makes %zu parts, TasksFor() %zu\n", N, K, dop, parts,
                       tasks);
@@ -339,23 +358,107 @@ int CheckU8Stock() {
   return bad ? 1 : 0;
 }
 
-// PackPanels() against the layout's definition, with padding columns of 0 and 16 bytes after the panels, which must
-// keep their value.
+// UseSliced() on both sides of each condition. At the end of a line, the columns of stock's smallest thread range,
+// which must be over 64.
+int CheckUseSliced() {
+  const struct { size_t M, N, K, dop; bool want; } rows[] = {
+      {8, 255, 257, 1, false},      // N under 256
+      {8, 256, 257, 1, true},       // 256
+      {255, 256, 257, 1, true},     // 256
+      {256, 256, 257, 1, false},    // N not over M: stock splits rows
+      {256, 257, 257, 1, true},     // 257
+      {512, 256, 257, 1, false},    // N not over M
+      {8, 256, 257, 3, true},       // 80
+      {8, 256, 257, 4, false},      // 64
+      {8, 512, 257, 8, false},      // 64
+      {8, 561, 257, 8, false},      // 49
+      {8, 624, 257, 8, false},      // 64
+      {8, 625, 257, 8, true},       // 65
+      {8, 640, 257, 8, true},       // 80
+      {8, 1264, 257, 16, false},    // 64
+      {8, 1265, 257, 16, true},     // 65
+      {2, 1003, 130, 8, true},      // 235: the product is worth 4 threads, not 8
+      {6, 512, 127, 8, true},       // 80: 6 threads
+      {6, 512, 128, 8, false},      // 64: 7 threads
+      {256, 512, 32768, 8, false},  // 64: M * N * K is 2^32, 0 in a 32-bit size_t
+      {4, 51865, 512, 4, true},     // 12953
+  };
+  int bad = 0;
+  for (const auto& r : rows) {
+    const bool got = lm_head_u8_math::UseSliced(r.M, r.N, r.K, r.dop);
+    if (got != r.want) bad = 1;
+    std::printf("%s u8 slices M=%zu N=%zu K=%zu dop=%zu: %s\n", got == r.want ? "ok" : "FAIL", r.M, r.N, r.K, r.dop,
+                got ? "yes" : "no");
+  }
+  return bad;
+}
+
+// Slices() against MLAS at every pool size where UseSliced() says so, with row 0 all +0 and every third column all
+// q = 0: one and more slices to a task, a last slice of 128 to 255 columns, K on both sides of MLAS's blocks, rows in
+// pairs and alone. TasksFor() must give as many threads as MLAS makes parts.
+int CheckU8Sliced() {
+  const struct { int32_t zp; float scale; } dq[] = {{131, 0.0123f}, {0, -0.75f}, {255, 1e-3f}};
+  size_t cases = 0, bad = 0, i = 0;
+  const auto check = [&](size_t M, size_t N, size_t K) {
+    const auto& q = dq[i++ % 3];
+    const U8Case c = MakeU8(M, N, K, q.zp, q.scale, true);
+    for (int dop : {1, 2, 4, 8}) {
+      onnxruntime::concurrency::test_dop = dop;
+      const std::vector<float> ref = U8Mlas(c);
+      const size_t parts = onnxruntime::concurrency::test_parts, threads = static_cast<size_t>(dop);
+      const size_t tasks = lm_head_u8_math::TasksFor(M, N, K, threads);
+      if (tasks != parts && ++bad <= 20)
+        std::printf("FAIL u8 sliced M=%zu N=%zu K=%zu dop=%d: MLAS makes %zu parts, TasksFor() %zu\n", M, N, K, dop,
+                    parts, tasks);
+      if (!lm_head_u8_math::UseSliced(M, N, K, threads)) continue;
+      ++cases;
+      const size_t d = FirstDifference(ref, SlicedRows(c));
+      if (d < ref.size() && ++bad <= 20)
+        std::printf("FAIL u8 sliced M=%zu N=%zu K=%zu dop=%d zp=%d at row %zu col %zu\n", M, N, K, dop,
+                    static_cast<int>(q.zp), d / N, d % N);
+    }
+  };
+  for (size_t N : {256, 257, 271, 383, 384, 511, 512, 1000})
+    for (size_t K : {1, 64, 65, 128, 129, 257})
+      for (size_t M : {2, 3, 4, 64}) check(M, N, K);
+  check(4, 51865, 512);  // the decoder's table
+  onnxruntime::concurrency::test_dop = 1;
+  std::printf("%s u8 sliced: %zu cases, %zu failures\n", bad || cases == 0 ? "FAIL" : "ok", cases, bad);
+  return bad || cases == 0 ? 1 : 0;
+}
+
+// Slices() forced on shapes just under UseSliced()'s last condition. Some of stock's threads get 64 columns or fewer
+// there and MLAS gives those a K block of 256, not 128, so the sums regroup and some bits must differ. This proves that
+// the condition is needed and that the comparison sees what it guards against.
+int CheckU8SlicedRefused() {
+  int bad = 0;
+  onnxruntime::concurrency::test_dop = 8;
+  for (size_t N : {512, 561, 624}) {
+    const U8Case c = MakeU8(8, N, 257, 131, 0.0123f, false);
+    const std::vector<float> ref = U8Mlas(c);
+    const bool ok = !lm_head_u8_math::UseSliced(8, N, 257, 8) && FirstDifference(ref, SlicedRows(c)) < ref.size();
+    std::printf("%s u8 sliced M=8 N=%zu K=257 dop=8: refused, and reported as different when forced\n",
+                ok ? "ok" : "FAIL", N);
+    if (!ok) bad = 1;
+  }
+  onnxruntime::concurrency::test_dop = 1;
+  return bad;
+}
+
+// PackPanels() against the layout's definition, K x N bytes with 16 more after them that must keep their value, and
+// DequantColumns() back to the table.
 int CheckPackPanels() {
   int bad = 0;
-  for (size_t N : {1, 15, 16, 17, 50, 100})
-    for (size_t K : {1, 129, 257}) {
-      std::vector<uint8_t> table(K * N);
+  for (size_t N : {1, 8, 15, 16, 17, 24, 31, 48})
+    for (size_t K : {1, 2, 129}) {
+      std::vector<uint8_t> table(K * N), want(K * N + 16, 0xaa), got(K * N + 16, 0xaa);
       for (auto& x : table) x = static_cast<uint8_t>(Next());
-      const size_t panels = (N + 15) / 16, bytes = panels * K * 16;
-      std::vector<uint8_t> want(bytes), got(bytes + 16, 0xaa);
-      for (size_t p = 0; p < panels; ++p)
-        for (size_t k = 0; k < K; ++k)
-          for (size_t lane = 0; lane < 16; ++lane)
-            want[p * K * 16 + k * 16 + lane] = 16 * p + lane < N ? table[k * N + 16 * p + lane] : 0;
-      want.resize(bytes + 16, 0xaa);
+      for (size_t k = 0; k < K; ++k)
+        for (size_t j = 0; j < N; ++j) want[At(N, K, k, j)] = table[k * N + j];
       lm_head_u8_math::PackPanels(table.data(), K, N, got.data());
-      const bool ok = got == want;
+      std::vector<float> back(K * N, -7.0f);
+      lm_head_u8_math::DequantColumns(got.data(), N, K, lm_head_u8_math::DequantOf(0, 1.0f), 0, N, back.data());
+      const bool ok = got == want && back == std::vector<float>(table.begin(), table.end());
       std::printf("%s u8 pack N=%zu K=%zu\n", ok ? "ok" : "FAIL", N, K);
       if (!ok) bad = 1;
     }
@@ -378,9 +481,10 @@ int main() {
   bad |= CheckF32Blocks(3, 1003, 512);
 
   // LmHeadU8. M == 1 takes MLAS's GEMV order, including its scalar tail for the last N % 4 columns; M == 3 goes through
-  // Stock(). One thread here; SweepU8 and CheckU8Stock cover the other pool sizes.
-  // N not a multiple of 16 (padding columns) or of 4 (the tail), K not a multiple of 4 or of 128, K of 1, and zero
-  // points of 0, mid-range and 255.
+  // Slices(), or Stock() when N is under 256. One thread here; SweepU8, CheckU8Sliced and CheckU8Stock cover the other
+  // pool sizes.
+  // N not a multiple of 16 (a narrower last panel) or of 4 (the tail), K not a multiple of 4 or of 128, K of 1, and
+  // zero points of 0, mid-range and 255.
   const size_t u8_shapes[][3] = {{1, 51865, 512}, {1, 1003, 300}, {1, 37, 129}, {1, 9, 5},     {1, 16, 1},
                                  {1, 3, 64},      {3, 51865, 512}, {3, 1003, 300}, {3, 600, 513}, {3, 37, 30}};
   const struct { int32_t zp; float scale; } dq[] = {{128, 0.0123f}, {7, -0.75f}, {0, 1e-3f}, {255, 3.5f}};
@@ -393,6 +497,9 @@ int main() {
   bad |= CheckU8(3, 1003, 300, 128, 0.0123f, true);
   bad |= SweepU8();
   bad |= CheckU8Stock();
+  bad |= CheckUseSliced();
+  bad |= CheckU8Sliced();
+  bad |= CheckU8SlicedRefused();
   bad |= CheckPackPanels();
   std::printf(bad ? "FAIL\n" : "PASS\n");
   return bad;
