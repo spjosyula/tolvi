@@ -35,10 +35,10 @@ index 194c4da..c30f699 100644
        BuildKernelCreateInfo<ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, MLFloat16, MatMulNBits)>,
        BuildKernelCreateInfo<ONNX_OPERATOR_KERNEL_CLASS_NAME(kCpuExecutionProvider, kMSDomain, 1, MatMulBnb4)>,
 diff --git a/onnxruntime/core/graph/contrib_ops/contrib_defs.cc b/onnxruntime/core/graph/contrib_ops/contrib_defs.cc
-index c3a0f94..1a2b1e5 100644
+index c3a0f94..fbcd8c5 100644
 --- a/onnxruntime/core/graph/contrib_ops/contrib_defs.cc
 +++ b/onnxruntime/core/graph/contrib_ops/contrib_defs.cc
-@@ -4178,6 +4178,65 @@ This operator is intended as a decode-oriented QKV fusion primitive.
+@@ -4178,6 +4178,64 @@ This operator is intended as a decode-oriented QKV fusion primitive.
          }
        });
  
@@ -46,20 +46,19 @@ index c3a0f94..1a2b1e5 100644
 +  ONNX_CONTRIB_OPERATOR_SCHEMA(LmHeadU8)
 +      .SetDomain(kTolviDomain)
 +      .SinceVersion(1)
-+      .SetDoc("Y = A x dequantize(B), bit-identical to MLAS MatMul over the dequantized table. B is uint8, flat, in 16-column panels (ceil(N/16) x K x 16).")
-+      .Attr("N", "number of output columns", AttributeProto::INT)
++      .SetDoc("Y = A x dequantize(B), bit-identical to MLAS MatMul over the dequantized table. B is uint8 [K, N], in 16-column panels, the last at its true width: with P = floor(N/16) and w = N % 16, row k of panel p < P is the 16 bytes at (p*K + k)*16 and, if w > 0, row k of the last panel is the w bytes at P*K*16 + k*w.")
 +      .Input(0, "A", "[..., K]", "tensor(float)")
-+      .Input(1, "B", "uint8 weights, flat, ceil(N/16) x K x 16", "tensor(uint8)")
++      .Input(1, "B", "uint8 [K, N], in 16-column panels, the last at its true width", "tensor(uint8)")
 +      .Input(2, "scale", "scalar", "tensor(float)")
 +      .Input(3, "zero_point", "scalar", "tensor(uint8)")
 +      .Output(0, "Y", "[..., N]", "tensor(float)")
 +      .TypeAndShapeInferenceFunction([](ONNX_NAMESPACE::InferenceContext& ctx) {
 +        updateOutputElemType(ctx, 0, ONNX_NAMESPACE::TensorProto::FLOAT);
-+        if (!hasInputShape(ctx, 0)) return;
++        if (!hasInputShape(ctx, 0) || !hasInputShape(ctx, 1)) return;
 +        auto shape = getInputShape(ctx, 0);
-+        if (shape.dim_size() < 1) return;
-+        shape.mutable_dim(shape.dim_size() - 1)->clear_dim_param();
-+        shape.mutable_dim(shape.dim_size() - 1)->set_dim_value(getAttribute(ctx, "N", -1));
++        const auto& b_shape = getInputShape(ctx, 1);
++        if (shape.dim_size() < 1 || b_shape.dim_size() != 2) return;
++        *shape.mutable_dim(shape.dim_size() - 1) = b_shape.dim(1);
 +        updateOutputShape(ctx, 0, shape);
 +      });
 +

@@ -9,13 +9,12 @@
 #include <utility>
 
 #include "core/common/inlined_containers.h"
-#include "core/common/safeint.h"
 #include "core/framework/allocator.h"
 #include "core/framework/ort_value.h"
 #include "core/framework/tensor.h"
 #include "core/framework/tensorprotoutils.h"
 #include "core/graph/graph_utils.h"
-#include "core/graph/node_attr_utils.h"
+#include "core/mlas/inc/mlas.h"
 #include "core/optimizer/utils.h"
 #include "core/platform/env.h"
 #include "contrib_ops/cpu/lm_head_u8_math.h"
@@ -24,13 +23,6 @@ using ONNX_NAMESPACE::TensorProto;
 
 namespace onnxruntime {
 namespace {
-
-constexpr std::align_val_t kAlignment{64};  // a cache line, as MLAS asks of stock's tensors
-
-struct Panels {
-  OrtValue value;          // empty: not made, leave the table's pairs alone
-  NodeArg* arg = nullptr;  // set once the panels are an initializer of the graph
-};
 
 bool IsCpuOnnxNode(const Node& node, const char* op_type) {
   return node.OpType() == op_type && node.Domain() == kOnnxDomain &&
@@ -73,8 +65,9 @@ const Node* FindDequantizeLinear(const Graph& graph, const Node& matmul) {
 }
 
 // The table as panels, or an empty value if it cannot be read or the panels do not fit in memory. An exception here
-// would end a session that stock creates, so the panels' size and allocation are checked without one. One case is left:
-// an external table is read by stock's loader, which throws when memory runs out.
+// would end a session that stock creates, so the panels are allocated without one: this is the call CPUAllocator::Alloc
+// makes on WebAssembly (allocator.cc:146-152, 170-173), which throws, in its nothrow form, and the allocator frees them. One case is
+// left: an external table is read by stock's loader, which throws when memory runs out.
 OrtValue MakePanels(const Graph& graph, const std::string& table_name) {
   OrtValue table;
   if (!graph.GetOrtValueInitializer(table_name, table) &&
@@ -87,77 +80,87 @@ OrtValue MakePanels(const Graph& graph, const std::string& table_name) {
   const Tensor& tensor = table.Get<Tensor>();
   const size_t K = static_cast<size_t>(tensor.Shape()[0]);
   const size_t N = static_cast<size_t>(tensor.Shape()[1]);
-  constexpr size_t kPanel = lm_head_u8_math::kPanel;
-  size_t size = 0;
-  // The product inside is at most K * N, which the table already holds.
-  if (!SafeMultiply(K * ((N - 1) / kPanel + 1), kPanel, size)) return {};
-  void* buffer = ::operator new(size, kAlignment, std::nothrow);
+  void* buffer = ::operator new(K * N, std::align_val_t{MlasGetPreferredBufferAlignment()}, std::nothrow);
   if (buffer == nullptr) return {};
   lm_head_u8_math::PackPanels(tensor.Data<uint8_t>(), K, N, static_cast<uint8_t*>(buffer));
 
   OrtValue panels;
-  panels.Init(new Tensor(DataTypeImpl::GetType<uint8_t>(), TensorShape({static_cast<int64_t>(size)}), buffer,
-                         OrtMemoryInfo(CPU, OrtAllocatorType::OrtDeviceAllocator)),
-              DataTypeImpl::GetType<Tensor>(), [buffer](void* t) {
-                delete static_cast<Tensor*>(t);
-                ::operator delete(buffer, kAlignment);
-              });
+  Tensor::InitOrtValue(tensor.DataType(), tensor.Shape(), buffer, CPUAllocator::DefaultInstance(), panels);
   return panels;
+}
+
+// Whether this initializer must stay until Resolve, by Resolve's own rule for what is in use (graph.cc:5738-5764): it
+// is a graph input or output, or a node reads it, itself or in a subgraph. A table of an old model that is also listed
+// as an input counts, as Resolve has that entry to remove too. GetConsumerNodes is filled only at Resolve, so the nodes
+// are asked.
+bool IsUsed(const Graph& graph, const NodeArg* initializer) {
+  if (graph.IsInputsIncludingInitializers(initializer) || graph.IsOutput(initializer)) return true;
+  for (const Node& node : graph.Nodes()) {
+    for (const NodeArg* def : node.InputDefs()) {
+      if (def == initializer) return true;
+    }
+    for (const NodeArg* def : node.ImplicitInputDefs()) {
+      if (def == initializer) return true;
+    }
+  }
+  return false;
 }
 
 }  // namespace
 
 Status LmHeadU8Rewrite::ApplyImpl(Graph& graph, bool& modified, int graph_level, const logging::Logger& logger) const {
   // Match everything before the first edit: removing a node changes the edge counts that matching reads.
-  InlinedVector<std::pair<Node*, Node*>> pairs;
+  InlinedVector<NodeArg*> tables;
+  InlinedHashMap<NodeArg*, InlinedVector<std::pair<Node*, Node*>>> pairs;  // by table: its pairs share its panels
   for (Node& node : graph.Nodes()) {
     ORT_RETURN_IF_ERROR(Recurse(node, modified, graph_level, logger));
-    if (const Node* dq = FindDequantizeLinear(graph, node)) pairs.emplace_back(&node, graph.GetNode(dq->Index()));
+    if (const Node* match = FindDequantizeLinear(graph, node)) {
+      Node* dq = graph.GetNode(match->Index());
+      NodeArg* table = dq->MutableInputDefs()[0];
+      auto& of_table = pairs[table];
+      if (of_table.empty()) tables.push_back(table);
+      of_table.emplace_back(&node, dq);
+    }
   }
 
-  InlinedHashMap<std::string, Panels> tables;  // pairs on one table share its panels
-  for (const auto& [matmul, dq] : pairs) {
-    const auto [it, added] = tables.try_emplace(dq->InputDefs()[0]->Name());
-    if (added) it->second.value = MakePanels(graph, it->first);
-  }
-
+  // One table at a time, the old one freed before the next one's panels are made: a WebAssembly heap never shrinks, so
+  // the old tables and the panels must not all be alive at once.
   NodeArg* zero = nullptr;
-  for (const auto& [matmul, dq] : pairs) {
-    const auto& dq_inputs = dq->MutableInputDefs();
-    const std::string& table_name = dq_inputs[0]->Name();
-    Panels& panels = tables[table_name];
-    if (!panels.value.IsAllocated()) continue;
-    if (panels.arg == nullptr) {
-      const TensorProto proto = utils::TensorToTensorProto(
-          panels.value.Get<Tensor>(), graph.GenerateNodeArgName(table_name + "_lm_head_u8"), true);
-      // A small tensor is stored in the proto itself.
-      panels.arg = &graph_utils::AddInitializerWithOrtValue(
-          graph, proto, utils::HasExternalDataInMemory(proto) ? panels.value : OrtValue());
-    }
-    if (!HasZeroPoint(*dq) && zero == nullptr) {
-      TensorProto proto;
-      proto.set_name(graph.GenerateNodeArgName("lm_head_u8_zero_point"));
-      proto.set_data_type(TensorProto::UINT8);
-      proto.add_int32_data(0);
-      zero = &graph_utils::AddInitializer(graph, proto);
-    }
+  for (NodeArg* table : tables) {
+    OrtValue panels = MakePanels(graph, table->Name());
+    if (!panels.IsAllocated()) continue;  // the last point at which this table's pairs can be left as stock made them
+    const TensorProto panels_proto = utils::TensorToTensorProto(
+        panels.Get<Tensor>(), graph.GenerateNodeArgName(table->Name() + "_lm_head_u8"), true);
+    // A small tensor is stored in the proto itself.
+    NodeArg* panels_arg = &graph_utils::AddInitializerWithOrtValue(
+        graph, panels_proto, utils::HasExternalDataInMemory(panels_proto) ? panels : OrtValue());
 
-    NodeAttributes attributes;
-    utils::SetNodeAttribute(
-        utils::MakeAttribute("N", int64_t{graph.GetConstantInitializer(table_name, false)->dims(1)}), attributes);
-    Node& lm_head = graph.AddNode(
-        graph.GenerateNodeName(matmul->Name() + "/LmHeadU8"), "LmHeadU8", "",
-        {matmul->MutableInputDefs()[0], panels.arg, dq_inputs[1], HasZeroPoint(*dq) ? dq_inputs[2] : zero},
-        {matmul->MutableOutputDefs()[0]}, &attributes, kTolviDomain);
-    lm_head.SetExecutionProviderType(kCpuExecutionProvider);
+    for (const auto& [matmul, dq] : pairs[table]) {
+      const auto& dq_inputs = dq->MutableInputDefs();
+      if (!HasZeroPoint(*dq) && zero == nullptr) {
+        TensorProto proto;
+        proto.set_name(graph.GenerateNodeArgName("lm_head_u8_zero_point"));
+        proto.set_data_type(TensorProto::UINT8);
+        proto.add_int32_data(0);
+        zero = &graph_utils::AddInitializer(graph, proto);
+      }
 
-    const std::array<NodeIndex, 2> replaced{matmul->Index(), dq->Index()};
-    for (const NodeIndex index : replaced) {
-      graph_utils::RemoveNodeOutputEdges(graph, *graph.GetNode(index));
-      graph.RemoveNode(index);
+      Node& lm_head = graph.AddNode(
+          graph.GenerateNodeName(matmul->Name() + "/LmHeadU8"), "LmHeadU8", "",
+          {matmul->MutableInputDefs()[0], panels_arg, dq_inputs[1], HasZeroPoint(*dq) ? dq_inputs[2] : zero},
+          {matmul->MutableOutputDefs()[0]}, nullptr, kTolviDomain);
+      lm_head.SetExecutionProviderType(kCpuExecutionProvider);
+
+      const std::array<NodeIndex, 2> replaced{matmul->Index(), dq->Index()};
+      for (const NodeIndex index : replaced) {
+        graph_utils::RemoveNodeOutputEdges(graph, *graph.GetNode(index));
+        graph.RemoveNode(index);
+      }
+      graph.NotifyNodeReplacement(replaced, lm_head.Index());
     }
-    graph.NotifyNodeReplacement(replaced, lm_head.Index());
     modified = true;
+
+    if (!IsUsed(graph, table)) graph.RemoveInitializedTensor(table->Name());
   }
   return Status::OK();
 }

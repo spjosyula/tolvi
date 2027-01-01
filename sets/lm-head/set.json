@@ -1,5 +1,5 @@
 {
-  "description": "The vocabulary projection on WebAssembly as three operators in the tolvi domain. LmHeadF32 and LmHeadF16 read the table in place instead of a packed or widened copy. LmHeadF32 gives the bits of FusedMatMul(transB=1) with a constant, pre-packed B. LmHeadF16 reads an fp16 table and gives the bits of FusedMatMul(transB=1) with B the fp32 widening of that table (ToFloat of each value), constant and pre-packed. LmHeadU8 gives the bits of MatMul over DequantizeLinear of a constant uint8 table with constant scalar scale and zero point. At session creation (not at optimization level disabled, not when the optimized model is saved) every such pair that stock's optimizer has left, with the table in the pair's own graph, is replaced by it. One row reads the table as 16-column panels; more rows dequantize it and run MLAS, as stock does. A NaN result may differ from stock's in payload or sign.",
+  "description": "The vocabulary projection on WebAssembly as three operators in the tolvi domain. LmHeadF32 and LmHeadF16 read the table in place instead of a packed or widened copy. LmHeadF32 gives the bits of FusedMatMul(transB=1) with a constant, pre-packed B. LmHeadF16 reads an fp16 table and gives the bits of FusedMatMul(transB=1) with B the fp32 widening of that table (ToFloat of each value), constant and pre-packed. LmHeadU8 gives the bits of MatMul over DequantizeLinear of a constant uint8 table with constant scalar scale and zero point. At session creation (not at optimization level disabled, not when the optimized model is saved) every such pair that stock's optimizer has left, with the table in the pair's own graph, is replaced by it. LmHeadU8 takes the table as uint8 [K, N] in 16-column panels, the last at its true width, and has no attributes. One row reads the panels in place; more rows dequantize them a slice of 128 to 255 columns at a time and run MLAS on each, or the whole table at once, as stock does, where slices could give other bits. A NaN result may differ from stock's in payload or sign.",
   "tier": "exact",
   "mirrors": [
     "onnxruntime/contrib_ops/cpu/fused_matmul.cc",
@@ -34,6 +34,8 @@
     "onnxruntime/core/optimizer/graph_transformer.cc",
     "onnxruntime/core/optimizer/utils.cc",
     "onnxruntime/core/graph/graph_utils.cc",
+    "onnxruntime/core/graph/graph.cc",
+    "onnxruntime/core/framework/allocator.cc",
     "onnxruntime/core/framework/session_state_utils.cc"
   ]
 }

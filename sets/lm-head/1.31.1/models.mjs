@@ -23,27 +23,47 @@ function special(a, M, K) {
   setBits(a, (M - 1) * K + 9, 0xff800000);
 }
 
-function u8(name, { M, K, N, lead = [M], nan, nanScale }) {
+// The kernel's table: q [K, N], row by row, as panels of 16 columns, each all K rows of them. The last panel holds the
+// N % 16 columns left, if any, at their own width.
+function panels(q, K, N) {
+  const out = new Uint8Array(K * N);
+  let at = 0;
+  for (let j = 0; j < N; j += 16) {
+    for (let k = 0; k < K; k++) {
+      const row = q.subarray(k * N + j, k * N + Math.min(j + 16, N));
+      out.set(row, at);
+      at += row.length;
+    }
+  }
+  return out;
+}
+
+// Puts -0 in every third place of A [M, K] and all over the rows from the third on, and the zero point in every fifth
+// column of q [K, N]. With a negative scale those weights are -0.
+function signedZeros(a, q, K, N, zp) {
+  for (let i = 0; i < a.length; i++) if (i % 3 === 0 || i >= 2 * K) a[i] = -0;
+  for (let i = 0; i < q.length; i++) if ((i % N) % 5 === 0) q[i] = zp;
+}
+
+function u8(name, { M, K, N, lead = [M], nan, nanScale, zeros, ...rest }) {
   const a = r.floats(M * K);
   const q = r.bytes(K * N);
   const zp = 131;
-  const scale = Float32Array.of(0.0123);
+  const scale = Float32Array.of(zeros ? -0.0123 : 0.0123);
+  if (zeros) signedZeros(a, q, K, N, zp);
   if (nan) {
     special(a, M, K);
     q[0] = zp;
     q[40 * N + 9] = zp;
   }
   if (nanScale) setBits(scale, 0, 0x7fc00789);
-  // The kernel's table: ceil(N/16) panels of K rows of 16 columns, flat, the columns past N zero.
-  const panels = Math.ceil(N / 16);
-  const b = new Uint8Array(panels * K * 16);
-  for (let k = 0; k < K; k++) for (let j = 0; j < N; j++) b[(Math.floor(j / 16) * K + k) * 16 + (j % 16)] = q[k * N + j];
   const s = [scale, []], z = [Uint8Array.of(zp), []], A = [a, [...lead, K]], output = [...lead, N];
   out.add(`u8 ${name}`, {
+    ...rest,
     engine: {
-      nodes: [{ op: 'LmHeadU8', domain: TOLVI, inputs: ['A', 'B', 's', 'z'], attrs: { N } }],
+      nodes: [{ op: 'LmHeadU8', domain: TOLVI, inputs: ['A', 'B', 's', 'z'] }],
       inputs: { A },
-      initializers: { B: [b, [b.length]], s, z },
+      initializers: { B: [panels(q, K, N), [K, N]], s, z },
       output,
     },
     reference: {
@@ -276,7 +296,8 @@ out.add('rewrite optimized model path', {
 });
 
 // The zero point, the IR version, and where the table is stored: under 128 bytes inside the model's protobuf, in its
-// int32_data, behind a folded Reshape, or in a file of its own. With N = 15 the panels are under 128 bytes too.
+// int32_data, behind a folded Reshape, or in a file of its own. The panels have the table's size, so they are stored
+// inside the protobuf when it is. With N = 15 they are one panel, narrower than 16.
 const noZero = (inputs) => TIED.map((n) => (n.op === 'DequantizeLinear' ? { ...n, inputs: [...n.inputs.slice(0, 2), ...inputs] } : n));
 rewrite('tied no zero point', tied({ nodes: noZero([]) }));
 rewrite('tied empty zero point', tied({ nodes: noZero(['']) }));
@@ -465,4 +486,154 @@ keep('table on both inputs quant qdq and folding off', squared(), { options: BOT
   const g = pair({ M: 1, K: 7 });
   rewrite('small table in int32_data', { ...g, initializers: { ...g.initializers, Q: [...g.initializers.Q, { store: 'int32_data' }] } }, { levels: ['basic'] });
 }
+
+// The table in panels of its own size, one row: the last panel's columns in fours and the 1, 2 or 3 after them, named
+// directly and through the rewrite, and K * N above 65536, which more than one thread shares.
+const ONE_ROW = [[1, 129, 33], [1, 129, 40], [1, 129, 42], [1, 129, 47], [1, 257, 1001]];
+for (const [M, K, N] of ONE_ROW) u8(`m${M} k${K} n${N}`, { M, K, N, probe: 'LmHeadU8' });
+for (const [M, K, N] of ONE_ROW) rewrite(`tied m${M} k${K} n${N}`, tied({ M, K, N }));
+
+// Many rows. The kernel takes its table a slice of columns at a time when N >= 256, N > M and the narrowest range of
+// columns that stock gives a thread is wider than 64, and else makes stock's own call. MLAS cuts K into other blocks for
+// a range of 64 or less, which shows in the bits for K 257, not for K up to 128. Both ways end in LmHeadU8, so the probe
+// cannot tell them apart. The comments give the narrowest range at 1, 4 and 6 threads.
+for (const [M, K, N] of [
+  // N against 256, where nothing else stops the slices.
+  [2, 257, 255], // 255, 127, 127
+  [2, 257, 256], // 256, 80, 80
+  [2, 257, 257], // 257, 65, 65
+  // N against M.
+  [464, 129, 465], // 465, 97, 65
+  [465, 129, 465], // stock splits the rows
+  // The narrowest range against 64.
+  [4, 257, 256], // 256, 64, 48
+  [4, 257, 257], // 257, 49, 33
+  [3, 257, 304], // 304, 64, 64
+  [3, 257, 305], // 305, 65, 65
+  [3, 257, 464], // 464, 112, 64
+  [3, 257, 465], // 465, 97, 65
+  // K at the ends of MLAS's blocks, on both sides of 64 at 6 threads.
+  [12, 64, 464], [12, 64, 465], [12, 65, 464], [12, 65, 465], [12, 129, 464], [12, 129, 465], // as for K 257
+  // The last slice: 255 columns of 383, 128 of 384, 255 of 511 and 232 of 1000.
+  [2, 257, 383], // 383, 95, 95
+  [2, 257, 384], // 384, 96, 96
+  [3, 257, 511], // 511, 127, 79
+  [4, 257, 1000], // 1000, 232, 152
+]) rewrite(`tied m${M} k${K} n${N}`, tied({ M, K, N }));
+for (const [M, K, N] of [[2, 257, 383], [3, 257, 464], [3, 257, 465], [4, 257, 1000]]) u8(`m${M} k${K} n${N}`, { M, K, N, probe: 'LmHeadU8' });
+
+// Zeros of both signs in A and in the weights.
+u8('m1 k129 n47 signed zeros', { M: 1, K: 129, N: 47, zeros: true, probe: 'LmHeadU8' });
+u8('m3 k129 n305 signed zeros', { M: 3, K: 129, N: 305, zeros: true, probe: 'LmHeadU8' });
+for (const [M, K, N] of [[1, 129, 47], [3, 257, 465]]) {
+  const g = pair({ M, K, N });
+  signedZeros(g.inputs.A[0], g.initializers.Q[0], K, N, ZERO[0][0]);
+  const initializers = { ...g.initializers, s: [Float32Array.of(-0.0123), []] };
+  rewrite(`untied m${M} k${K} n${N} signed zeros basic`, { ...g, initializers }, { levels: ['basic'] });
+}
+
+// The rewrite drops a table once its pairs are replaced, but not while anything else reads it. Each table here has such
+// a reader, whose value is an output of the model. Without the table the engine cannot create the session.
+const Y17 = ['float32', [3, 17]];
+const GATHER = [
+  { op: 'Gather', inputs: ['Q', 'rows'], outputs: ['R8'] },
+  { op: 'DequantizeLinear', inputs: ['R8', 's', 'z'], outputs: ['R'] },
+];
+const gathered = (g, K) => ({
+  ...g,
+  nodes: [...g.nodes, ...GATHER],
+  inputs: { ...g.inputs, rows: [Int32Array.of(K - 1, 1), [2]] },
+  outputs: { Y: Y17, R: ['float32', [2, 17]] },
+});
+const inStore = (g, store) => ({ ...g, initializers: { ...g.initializers, Q: [...g.initializers.Q, { store }] } });
+rewrite('table also read by a gather', gathered(pair(), 20));
+rewrite('folded table also read by a gather', gathered(tied(), 20));
+rewrite('small table also read by a gather', gathered(pair({ K: 7 }), 7));
+rewrite('external table also read by a gather', inStore(gathered(pair(), 20), 'external'));
+{
+  // Inside a branch: the If does not list the table among its inputs.
+  const g = pair();
+  const inside = (op) => ({ nodes: [...GATHER, { op, inputs: ['R'] }], output: [2, 17] });
+  rewrite('8-bit table also read in a branch', {
+    ...g,
+    nodes: [...g.nodes, { ...ifNode(inside('Neg'), inside('Abs')), outputs: ['R'] }],
+    inputs: { ...g.inputs, rows: [Int32Array.of(19, 1), [2]], yes: [Uint8Array.of(1), [], { type: 'bool' }] },
+    outputs: { Y: Y17, R: ['float32', [2, 17]] },
+  });
+}
+{
+  // Two DequantizeLinear on one table, with different scales so that stock does not merge them. In the first vector the
+  // second one feeds the left side of its MatMul, so it stays and reads the table. In the other both are pairs: dropped or
+  // overwritten after the first pair alone, the table gives an error or a wrong Y2.
+  const second = { op: 'DequantizeLinear', inputs: ['Q', 's2', 'z'], outputs: ['W2'] };
+  const both = (matmul, A2, shape) => {
+    const g = pair({ nodes: [DQ, MATMUL, second, { ...matmul, outputs: ['Y2'] }], outputs: { Y: Y17, Y2: ['float32', shape] } });
+    return { ...g, inputs: { ...g.inputs, A2 }, initializers: { ...g.initializers, s2: [Float32Array.of(0.0456), []] } };
+  };
+  rewrite('table also on the left', both({ op: 'MatMul', inputs: ['W2', 'A2'] }, [r1.floats(17 * 3), [17, 3]], [20, 3]));
+  rewrite('two dequantizelinear on one table', both({ op: 'MatMul', inputs: ['A2', 'W2'] }, [r1.floats(2 * 20), [2, 20]], [2, 17]));
+}
+{
+  // The table as an output of its own graph. That graph is a branch, as the harness reads only float32 outputs of the
+  // model: outside, the If's second output is dequantized.
+  const own = (op) => {
+    const { Q } = pair().initializers;
+    const nodes = [DQ, { ...MATMUL, outputs: ['V'] }, { op, inputs: ['V'] }];
+    return { nodes, initializers: { Q }, outputs: { Y: Y17, Q: ['uint8', [20, 17]] } };
+  };
+  for (const yes of [1, 0]) {
+    const g = inIf(pair(), yes, own('Neg'), own('Abs'));
+    const { s, z } = g.initializers;
+    rewrite(`if ${yes ? 'then' : 'else'} 8-bit table also an output`, {
+      ...g,
+      nodes: [{ ...g.nodes[0], outputs: ['Y', 'Q8'] }, { op: 'DequantizeLinear', inputs: ['Q8', 's', 'z'], outputs: ['R'] }],
+      initializers: { s, z },
+      outputs: { Y: Y17, R: ['float32', [20, 17]] },
+    }, { levels: ['basic'] });
+  }
+}
+{
+  // Before IR version 4 every initializer is listed as an input, and is still a constant. Dropped, this table would be an
+  // input that the run must feed.
+  const g = pair({ irVersion: 3, opsets: { '': 13 } });
+  const listed = { Q: ['uint8', [20, 17]], s: ['float32', []], z: ['uint8', []] };
+  rewrite('table also an input ir 3', { ...g, inputs: { ...g.inputs, ...listed } }, { levels: ['basic'] });
+}
+
+// Other places for a table that is dropped: a small one and one in a file of its own, with more than one row, and one in
+// a branch whose scale and zero point are outside it, in one branch or in both. Last, both branches' tables folded from
+// one outside, as in the published Whisper files, with more than one slice of columns.
+rewrite('small table many rows', pair({ K: 7 }), { levels: ['basic'] });
+rewrite('external table many rows', inStore(pair(), 'external'), { levels: ['basic'] });
+{
+  const own = () => {
+    const { nodes, initializers: { Q }, output } = pair();
+    return { nodes, initializers: { Q }, output };
+  };
+  const outside = (yes, ...branches) => {
+    const g = inIf(pair(), yes, ...branches);
+    const { s, z } = g.initializers;
+    return { ...g, initializers: { s, z } };
+  };
+  const none = { nodes: [{ op: 'DequantizeLinear', inputs: ['Y8', 's', 'z'] }], initializers: { Y8: [r1.bytes(51), [3, 17]] }, output: [3, 17] };
+  rewrite('table in one branch', outside(1, own(), none), { levels: ['basic'] });
+  for (const yes of [1, 0]) rewrite(`table in each branch ${yes ? 'then' : 'else'}`, outside(yes, own(), own()), { levels: ['basic'] });
+  for (const [M, yes] of [[1, 1], [1, 0], [3, 1], [3, 0]]) {
+    const branch = (mix) => ({ nodes: decoder(mix), output: [M, 465] });
+    rewrite(`if ${yes ? 'then' : 'else'} m${M} k257 n465`, inIf(tied({ M, K: 257, N: 465 }), yes, branch('Add'), branch('Sub')));
+  }
+}
+
+// A file that names LmHeadU8 as tolvi 0.1.2 had it: the table flat, its last panel filled up to 16 columns, and N an
+// attribute. Stock has no such operator, and the engine must refuse the file, not misread it: ONNX's check of a node
+// against its schema names the attribute (onnx/defs/schema.cc, OpSchema::Verify).
+out.add('u8 layout of 0.1.2', {
+  fails: { stock: 'tolvi:LmHeadU8(-1) is not a registered function/op', engine: 'Unrecognized attribute: N for operator LmHeadU8' },
+  engine: {
+    nodes: [{ op: 'LmHeadU8', domain: TOLVI, inputs: ['A', 'B', 's', 'z'], attrs: { N: 17 } }],
+    inputs: { A: [r1.floats(20), [1, 20]] },
+    initializers: { B: [r1.bytes(2 * 20 * 16), [2 * 20 * 16]], s: SCALE, z: ZERO },
+    output: [1, 17],
+  },
+});
 out.done();

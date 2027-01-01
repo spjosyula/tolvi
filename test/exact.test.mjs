@@ -166,6 +166,19 @@ test('a vector that expects failure passes only when both sides fail with its te
   assert.equal(verdict(v, results).ok, false);
 });
 
+test('a vector may expect another text from each side, and each side must give its own', () => {
+  const v = { fails: { stock: 'x', engine: 'y' } };
+  assert.deepEqual(judge(v, failed('1 x'), failed('2 y')), { ok: true, text: 'both fail: 1 x | 2 y', payload: false });
+  for (const sides of [[failed('y'), failed('x')], [failed('x'), failed('x')], [failed('y'), failed('y')]]) assert.equal(judge(v, ...sides).ok, false);
+  for (const sides of [[failed('x'), one], [one, failed('y')], [one, one]]) assert.equal(judge(v, ...sides).ok, false);
+  const text = `both fail: x | x at ${at} (stock must fail with "x", the engine with "y")`;
+  assert.deepEqual(judge(v, failed('x'), failed('x')), { ok: false, text, payload: false });
+  assert.equal(judge({ fails: { stock: 'x' } }, failed('x'), failed('x')).ok, false);
+  const probed = { ...v, probe: 'stock' };
+  assert.equal(judge(probed, failed('x'), failed('y'), failed('y')).ok, true);
+  assert.equal(judge(probed, failed('x'), failed('y'), failed('x')).ok, false);
+});
+
 test('the probe must take the expected path everywhere it ran', () => {
   const q4 = failed('status 1: q4 fast path');
   const u8 = failed('status 1: LmHeadU8 fast path');
