@@ -3,21 +3,15 @@
 
 // LmHeadU8's arithmetic.
 //
-// Y[m, j] = sum_k A[m, k] * W[k, j], with W[k, j] = float(int(B[k, j]) - zp) * scale, computed with exactly the
-// float operations, in exactly the order, that MLAS uses for MatMul(A, W) when W is a runtime fp32 tensor on
-// WebAssembly. So the logits are bit-identical to MatMul over the dequantized table, while reading 1 byte per
-// weight instead of 4.
-//   M == 1 (MlasGemvFloatKernel): c = a0*w0, then c = c + ak*wk for k ascending. MLAS's threads split N in
-//     multiples of 16, so only the last N % 4 columns take its scalar tail, which after row 0 adds rows in groups of
-//     four as c = c + (((p1 + p2) + p3) + p4), then the last (K - 1) % 4 rows one at a time.
-//   M > 1 (MlasSgemmKernel): K in blocks of MLAS_SGEMM_STRIDEK = 128; per block acc = 0, acc = acc + ak*wk; then
-//     Y = acc for the first block, Y = acc + Y after.
-// For M > 1 that is MLAS's order only when every MLAS thread gets two or more rows and a K block of 128 (or K fits in
-// one block): a thread with one row takes the GEMV kernel, and each thread picks its K block from its own column
-// count. PanelsAreStock() says when, for a shape and a pool size; for anything else LmHeadU8 runs MLAS itself on a
-// dequantized copy (Stock()).
-// B is stored flat, in panels of 16 columns: ceil(N/16) x K x 16 bytes, padding columns ignored. (Flat so the
-// token embedding can Gather from the same initializer without a reshaped copy.)
+// Y[m, j] = sum_k A[m, k] * W[k, j], with W[k, j] = float(int(B[k, j]) - zp) * scale, bit-identical to what
+// MatMul(A, W) gives on WebAssembly when W is a runtime fp32 tensor.
+//   M == 1: Panels() and Tails() run exactly the float operations of MlasGemvFloatKernel (sgemm.cpp:1115-1138), in
+//     exactly its order, while reading 1 byte per weight instead of 4: c = a0*w0, then c = c + ak*wk for k ascending.
+//     MLAS's threads split N in multiples of 16 (sgemm.cpp:1476-1485), so only the last N % 4 columns take its scalar
+//     tail, which after row 0 adds rows in groups of four as c = c + (((p1 + p2) + p3) + p4), then the last
+//     (K - 1) % 4 rows one at a time.
+//   M > 1: Stock() dequantizes the table into a K x N float buffer and runs MLAS itself on it.
+// B is stored flat, in panels of 16 columns: ceil(N/16) x K x 16 bytes, padding columns ignored.
 // No fused multiply-add anywhere: MLAS on WebAssembly multiplies and adds separately.
 
 #pragma once
@@ -40,7 +34,7 @@
 namespace lm_head_u8_math {
 
 constexpr size_t kPanel = 16;
-constexpr size_t kStrideK = 128;  // MLAS_SGEMM_STRIDEK
+constexpr size_t kBlockRows = 16;  // rows done in one panel before the next, so reads and writes both run in sequence
 
 inline float Weight(const uint8_t* panel, size_t k, size_t lane, int32_t zp, float scale) {
   return static_cast<float>(static_cast<int32_t>(panel[k * kPanel + lane]) - zp) * scale;
@@ -75,21 +69,11 @@ inline void PanelGemv(const float* a, const uint8_t* panel, size_t K, const Dequ
   for (int i = 0; i < 4; ++i) wasm_v128_store(out + 4 * i, acc[i]);
 }
 
-// One panel, one row, packed-kernel order (K blocks, each summed from zero, then added to the output).
-inline void PanelPacked(const float* a, const uint8_t* panel, size_t K, const Dequant& dq, float* out) {
-  v128_t w[4], y[4];
-  for (size_t k0 = 0; k0 < K; k0 += kStrideK) {
-    const size_t k1 = std::min(K, k0 + kStrideK);
-    v128_t acc[4];
-    for (int i = 0; i < 4; ++i) acc[i] = wasm_f32x4_splat(0.0f);
-    for (size_t k = k0; k < k1; ++k) {
-      dq(panel + k * kPanel, w);
-      const v128_t h = wasm_f32x4_splat(a[k]);
-      for (int i = 0; i < 4; ++i) acc[i] = wasm_f32x4_add(wasm_f32x4_mul(w[i], h), acc[i]);
-    }
-    for (int i = 0; i < 4; ++i) y[i] = k0 == 0 ? acc[i] : wasm_f32x4_add(acc[i], y[i]);
-  }
-  for (int i = 0; i < 4; ++i) wasm_v128_store(out + 4 * i, y[i]);
+// One row of a panel, its 16 bytes at `q`, as floats.
+inline void DequantRow(const uint8_t* q, const Dequant& dq, float* w) {
+  v128_t v[4];
+  dq(q, v);
+  for (int i = 0; i < 4; ++i) wasm_v128_store(w + 4 * i, v[i]);
 }
 
 #else
@@ -110,20 +94,8 @@ inline void PanelGemv(const float* a, const uint8_t* panel, size_t K, const Dequ
   }
 }
 
-inline void PanelPacked(const float* a, const uint8_t* panel, size_t K, const Dequant& dq, float* out) {
-  for (size_t j = 0; j < kPanel; ++j) {
-    float y = 0.0f;
-    for (size_t k0 = 0; k0 < K; k0 += kStrideK) {
-      const size_t k1 = std::min(K, k0 + kStrideK);
-      float acc = 0.0f;
-      for (size_t k = k0; k < k1; ++k) {
-        const float p = Weight(panel, k, j, dq.zp, dq.scale) * a[k];
-        acc = p + acc;
-      }
-      y = k0 == 0 ? acc : acc + y;
-    }
-    out[j] = y;
-  }
+inline void DequantRow(const uint8_t* q, const Dequant& dq, float* w) {
+  for (size_t j = 0; j < kPanel; ++j) w[j] = Weight(q, 0, j, dq.zp, dq.scale);
 }
 
 #endif
@@ -151,21 +123,14 @@ inline Dequant DequantOf(int32_t zp, float scale) {
 #endif
 }
 
-// Panels [p0, p1) of every row: Y[m, j] for j in [16 p0, min(N, 16 p1)). For M == 1, Tails() then gives the last
-// N % 4 columns.
-inline void Panels(const float* A, const uint8_t* B, float* Y, size_t M, size_t N, size_t K, const Dequant& dq,
-                   size_t p0, size_t p1) {
+// Panels [p0, p1) of one row: Y[j] for j in [16 p0, min(N, 16 p1)). Tails() then gives the last N % 4 columns.
+inline void Panels(const float* A, const uint8_t* B, float* Y, size_t N, size_t K, const Dequant& dq, size_t p0,
+                   size_t p1) {
   alignas(16) float out[kPanel];
-  for (size_t m = 0; m < M; ++m) {
-    const float* a = A + m * K;
-    float* y = Y + m * N;
-    for (size_t p = p0; p < p1; ++p) {
-      const uint8_t* panel = B + p * K * kPanel;
-      if (M == 1) PanelGemv(a, panel, K, dq, out);
-      else PanelPacked(a, panel, K, dq, out);
-      const size_t j0 = p * kPanel;
-      std::memcpy(y + j0, out, std::min(kPanel, N - j0) * sizeof(float));
-    }
+  for (size_t p = p0; p < p1; ++p) {
+    PanelGemv(A, B + p * K * kPanel, K, dq, out);
+    const size_t j0 = p * kPanel;
+    std::memcpy(Y + j0, out, std::min(kPanel, N - j0) * sizeof(float));
   }
 }
 
@@ -175,55 +140,51 @@ inline void Tails(const float* A, const uint8_t* B, float* Y, size_t N, size_t K
   }
 }
 
-// How many threads MLAS gives MatMul(A [M, K], W [K, N]) on a pool of degree of parallelism `dop` (MlasGemmBatch,
-// sgemm.cpp:1545-1584, one batch): floor(M N K / 65536) + 1 (MLAS_SGEMM_THREAD_COMPLEXITY, mlasi.h:1556), capped at
-// dop (MlasGetMaximumThreadCount, mlasi.h:2057-2067), then at the 16-column blocks when N > M (it splits N) or at M
-// when N <= M (it splits M).
-inline size_t ThreadsFor(size_t M, size_t N, size_t K, size_t dop) {
-  std::ptrdiff_t t = std::ptrdiff_t(double(M) * double(N) * double(K) / double(64 * 1024)) + 1;
-  if (t >= std::ptrdiff_t(dop)) t = std::ptrdiff_t(dop);
-  const size_t cap = N > M ? (N + kPanel - 1) / kPanel : M;
-  if (size_t(t) > cap) t = std::ptrdiff_t(cap);
-  return size_t(t);
+// How many tasks one row is split into on a pool of degree of parallelism `dop` (1 or more): as many as MLAS's threads
+// (MlasGemmBatch, sgemm.cpp:1545-1584), so a small product is not handed to a pool that stock leaves alone. That is
+// floor(N K / 65536) + 1 (MLAS_SGEMM_THREAD_COMPLEXITY, mlasi.h:1556), capped at dop, then at the 16-column blocks.
+// The count changes no value: a task takes whole panels, each panel is computed alone, and Tails() runs after them.
+inline size_t TasksFor(size_t N, size_t K, size_t dop) {
+  return std::min({N * K / 65536 + 1, dop, (N + kPanel - 1) / kPanel});
 }
 
-// MLAS's K block for one thread that owns `count_n` columns (MlasSgemmOperation, sgemm.cpp:1181-1197, TransA =
-// NoTrans). StrideN only slices N, which changes no value, so only StrideK is returned.
-inline size_t StrideKFor(size_t count_n, size_t K) {
-  size_t stride_n = 128, stride_k = 128;  // MLAS_SGEMM_STRIDEN, MLAS_SGEMM_STRIDEK (mlasi.h:377-378)
-  if (count_n >= K) {
-    while (stride_k / 2 >= K) {
-      stride_n *= 2;
-      stride_k /= 2;
-    }
-  } else {
-    while (stride_n > 16 && stride_n / 2 >= count_n) {
-      stride_k *= 2;
-      stride_n /= 2;
+// The row-major [K, N] uint8 `table` in the layout above, padding columns 0. `panels` holds ceil(N/16) x K x 16 bytes.
+inline void PackPanels(const uint8_t* table, size_t K, size_t N, uint8_t* panels) {
+  for (size_t k0 = 0; k0 < K; k0 += kBlockRows) {
+    const size_t k1 = std::min(K, k0 + kBlockRows);
+    for (size_t j = 0; j < N; j += kPanel) {
+      for (size_t k = k0; k < k1; ++k) {
+        const uint8_t* from = table + k * N + j;
+        uint8_t* to = panels + j * K + k * kPanel;
+        if (N - j >= kPanel) {
+          std::memcpy(to, from, kPanel);
+        } else {
+          std::memset(to, 0, kPanel);
+          std::memcpy(to, from, N - j);
+        }
+      }
     }
   }
-  return stride_k;
 }
 
-// Whether Panels() and Tails() give MatMul's bits for this shape on a pool of `dop`: whether every MLAS thread runs the
-// order they compute. MlasSgemmThreaded (sgemm.cpp:1456-1511) hands each thread its rows and columns, and
-// MlasSgemmOperation picks the kernel and the K block from that thread's own counts.
-// - M == 1: every thread takes the GEMV kernel (sgemm.cpp:1115-1138). For N > 1 the threads split N in whole 16-column
-//   blocks (:1476-1485), so only the last N % 4 columns of the product take its scalar tail; for N == 1 there is one
-//   thread with one tail column. That is PanelGemv() and Tails() at any pool size.
-// - N <= M (M > 1): MLAS splits M (:1578-1584, :1467; MlasPartitionWork, mlasi.h:2071-2089), so the threads with the
-//   fewest rows have M / threads of them, and every thread has all N columns. A thread with one row would take GEMV.
-// - N > M (M > 1): every thread has all M rows. The last thread owns the last blocked / threads blocks (the first
-//   blocked % threads threads get one more), so it has the fewest columns, and fewer columns never give a smaller K
-//   block.
-// In both, the K block must be 128, or K must fit in one block of whatever size.
-inline bool PanelsAreStock(size_t M, size_t N, size_t K, size_t dop) {
-  if (M == 1) return true;
-  const size_t threads = ThreadsFor(M, N, K, dop);
-  if (N <= M) return M / threads >= 2 && (K <= kStrideK || StrideKFor(N, K) == kStrideK);
-  const size_t blocked = (N + kPanel - 1) / kPanel;
-  const size_t fewest = N - (blocked - blocked / threads) * kPanel;
-  return K <= kStrideK || StrideKFor(fewest, K) == kStrideK;
+// The table as DequantizeLinear gives it: W[k, j], row-major, K x N floats.
+inline void DequantTable(const uint8_t* B, size_t N, size_t K, const Dequant& dq, float* W) {
+  alignas(16) float out[kPanel];
+  for (size_t k0 = 0; k0 < K; k0 += kBlockRows) {
+    const size_t k1 = std::min(K, k0 + kBlockRows);
+    for (size_t j = 0; j < N; j += kPanel) {
+      for (size_t k = k0; k < k1; ++k) {
+        const uint8_t* from = B + j * K + k * kPanel;
+        float* to = W + k * N + j;
+        if (N - j >= kPanel) {
+          DequantRow(from, dq, to);
+        } else {
+          DequantRow(from, dq, out);
+          std::memcpy(to, out, (N - j) * sizeof(float));
+        }
+      }
+    }
+  }
 }
 
 // What stock computes, for any shape: DequantizeLinear's K x N float table (quantize_linear.cc:372-376,
@@ -234,8 +195,7 @@ inline bool PanelsAreStock(size_t M, size_t N, size_t K, size_t dop) {
 // have: sgemm.cpp:1533-1539.) `W` holds K x N floats.
 inline void Stock(const float* A, const uint8_t* B, float* Y, size_t M, size_t N, size_t K, int32_t zp, float scale,
                   float* W, MLAS_THREADPOOL* tp) {
-  for (size_t k = 0; k < K; ++k)
-    for (size_t j = 0; j < N; ++j) W[k * N + j] = Weight(B + (j / kPanel) * K * kPanel, k, j % kPanel, zp, scale);
+  DequantTable(B, N, K, DequantOf(zp, scale), W);
   MLAS_SGEMM_DATA_PARAMS d;
   d.A = A;
   d.lda = K;

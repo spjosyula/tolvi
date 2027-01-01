@@ -1,5 +1,5 @@
 {
-  "description": "The vocabulary projection on WebAssembly as three operators in the tolvi domain that read the table in place instead of a packed, widened or dequantized copy. LmHeadF32 gives the bits of FusedMatMul(transB=1) with a constant, pre-packed B. LmHeadF16 reads an fp16 table and gives the bits of FusedMatMul(transB=1) with B the fp32 widening of that table (ToFloat of each value), constant and pre-packed. LmHeadU8 gives the bits of MatMul over DequantizeLinear of the 8-bit table supplied at run time, not as a constant: a constant table is pre-packed or rewritten by the optimizer and gives other bits. A NaN result may differ from stock's in payload or sign.",
+  "description": "The vocabulary projection on WebAssembly as three operators in the tolvi domain. LmHeadF32 and LmHeadF16 read the table in place instead of a packed or widened copy. LmHeadF32 gives the bits of FusedMatMul(transB=1) with a constant, pre-packed B. LmHeadF16 reads an fp16 table and gives the bits of FusedMatMul(transB=1) with B the fp32 widening of that table (ToFloat of each value), constant and pre-packed. LmHeadU8 gives the bits of MatMul over DequantizeLinear of a constant uint8 table with constant scalar scale and zero point. At session creation (not at optimization level disabled, not when the optimized model is saved) every such pair that stock's optimizer has left, with the table in the pair's own graph, is replaced by it. One row reads the table as 16-column panels; more rows dequantize it and run MLAS, as stock does. A NaN result may differ from stock's in payload or sign.",
   "tier": "exact",
   "mirrors": [
     "onnxruntime/contrib_ops/cpu/fused_matmul.cc",
@@ -24,6 +24,16 @@
     "onnxruntime/core/mlas/lib/cast.cpp",
     "onnxruntime/core/optimizer/insert_cast_transformer.cc",
     "onnxruntime/core/optimizer/fuse_initializers_transformer.cc",
-    "onnxruntime/core/optimizer/graph_transformer_utils.cc"
+    "onnxruntime/core/optimizer/graph_transformer_utils.cc",
+    "onnxruntime/core/session/inference_session.cc",
+    "onnxruntime/core/optimizer/constant_folding.cc",
+    "onnxruntime/core/optimizer/qdq_transformer/selectors_actions/qdq_selectors.cc",
+    "onnxruntime/core/optimizer/qdq_transformer/selectors_actions/qdq_selector_action_transformer.cc",
+    "onnxruntime/core/optimizer/qdq_transformer/ensure_unique_dq_for_node_unit.cc",
+    "onnxruntime/core/optimizer/matmul_add_fusion.cc",
+    "onnxruntime/core/optimizer/graph_transformer.cc",
+    "onnxruntime/core/optimizer/utils.cc",
+    "onnxruntime/core/graph/graph_utils.cc",
+    "onnxruntime/core/framework/session_state_utils.cc"
   ]
 }

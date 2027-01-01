@@ -1,18 +1,32 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Writes the ONNX models of the sets' model generators and of tools/exact.mjs: fixed shapes, int attributes, float,
-// float16, uint8 and int32 tensors, opset 21, and version 1 of com.microsoft and of any other domain the nodes use.
-// Protobuf by hand, so the bytes depend on nothing outside this repository but the pinned Node.
+// Writes the ONNX models of the sets' model generators and of tools/exact.mjs. Protobuf by hand, so the bytes depend on
+// nothing outside this repository but the pinned Node.
+// A tensor is [typed array, dims], or [typed array, dims, { type, shape, store }]:
+// - `type`: the element type, where the array does not tell it: 'uint16', 'bool' or 'int4' (two per byte, low bits first).
+// - `shape`: for a graph input, its declared shape if not `dims`: a string is a named dim, null an unknown rank.
+// - `store`: for an initializer, 'int32_data', or 'external' for a file of its own, <name>.data.
 
-// A Uint16Array is a float16 tensor everywhere in this file: its elements are the fp16 bit patterns, written as they
+const TYPES = { float32: 1, uint8: 2, int8: 3, uint16: 4, int16: 5, int32: 6, int64: 7, bool: 9, float16: 10, int4: 22 };
+// A Uint16Array is a float16 tensor unless its type is given: its elements are the fp16 bit patterns, written as they
 // are. No value ever passes through a Number, which could change a NaN's payload or signalling bit.
-const TYPES = { Float32Array: [1, 'float32'], Uint8Array: [2, 'uint8'], Int32Array: [6, 'int32'], Uint16Array: [10, 'float16'] };
+const ARRAYS = {
+  Float32Array: 'float32',
+  Uint8Array: 'uint8',
+  Int8Array: 'int8',
+  Int16Array: 'int16',
+  Int32Array: 'int32',
+  BigInt64Array: 'int64',
+  Uint16Array: 'float16',
+};
 
+// A negative number is written as its 64-bit two's complement, as protobuf does.
 const varint = (n) => {
   const out = [];
-  for (; n > 127; n = Math.floor(n / 128)) out.push((n % 128) | 128);
-  out.push(n);
+  let x = BigInt.asUintN(64, BigInt(n));
+  for (; x > 127n; x >>= 7n) out.push(Number(x & 127n) | 128);
+  out.push(Number(x));
   return Buffer.from(out);
 };
 const int = (field, n) => Buffer.concat([varint(field * 8), varint(n)]);
@@ -21,12 +35,38 @@ const text = (field, s) => bytes(field, Buffer.from(s));
 const each = (field, list, encode) => Buffer.concat(list.map((x) => encode(field, x)));
 const raw = (data) => Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 
-const tensor = (name, [data, dims]) =>
-  Buffer.concat([each(1, dims, int), int(2, TYPES[data.constructor.name][0]), text(8, name), bytes(9, raw(data))]);
+const typeOf = ([data, , { type = ARRAYS[data.constructor.name] } = {}]) => type;
+
+const STORES = {
+  raw_data: (name, data) => bytes(9, raw(data)),
+  int32_data: (name, data) => bytes(5, Buffer.concat(Array.from(data, varint))),
+  external: (name) => Buffer.concat([bytes(13, Buffer.concat([text(1, 'location'), text(2, `${name}.data`)])), int(14, 1)]),
+};
+
+const tensor = (name, t) => {
+  const [data, dims, { store = 'raw_data' } = {}] = t;
+  return Buffer.concat([each(1, dims, int), int(2, TYPES[typeOf(t)]), text(8, name), STORES[store](name, data)]);
+};
 
 const valueInfo = (name, type, dims) => {
-  const shape = each(1, dims, (field, d) => bytes(field, int(1, d)));
-  return Buffer.concat([text(1, name), bytes(2, bytes(1, Buffer.concat([int(1, type), bytes(2, shape)])))]);
+  const dim = (field, d) => bytes(field, typeof d === 'string' ? text(2, d) : int(1, d));
+  const shape = dims ? bytes(2, each(1, dims, dim)) : Buffer.alloc(0);
+  return Buffer.concat([text(1, name), bytes(2, bytes(1, Buffer.concat([int(1, TYPES[type]), shape])))]);
+};
+
+// An input or output that is declared only, as [type, shape], and one with data.
+const declared = (t) => typeof t[0] === 'string';
+const value = (name, t) => {
+  if (declared(t)) return valueInfo(name, ...t);
+  const [, dims, { shape = dims } = {}] = t;
+  return valueInfo(name, typeOf(t), shape);
+};
+
+// An attribute's value and type: a number is an int, an array ints, and { nodes, ... } a graph.
+const attribute = (x) => {
+  if (Array.isArray(x)) return [each(8, x, int), int(20, 7)];
+  if (x.nodes) return [bytes(6, graph(x)), int(20, 5)];
+  return [int(3, x), int(20, 2)];
 };
 
 const node = ({ op, inputs, outputs = ['Y'], domain = '', attrs = {} }) =>
@@ -34,22 +74,28 @@ const node = ({ op, inputs, outputs = ['Y'], domain = '', attrs = {} }) =>
     each(1, inputs, text),
     each(2, outputs, text),
     text(4, op),
-    ...Object.entries(attrs).map(([name, i]) => bytes(5, Buffer.concat([text(1, name), int(3, i), int(20, 2)]))),
+    ...Object.entries(attrs).map(([name, x]) => bytes(5, Buffer.concat([text(1, name), ...attribute(x)]))),
     text(7, domain),
   ]);
 
-// A model with float output Y. `inputs` and `initializers` map names to [typed array, dims].
-export function model({ nodes, inputs, initializers = {}, output }) {
-  const graph = Buffer.concat([
+const graph = ({ nodes, inputs = {}, initializers = {}, output, outputs = { Y: ['float32', output] } }) =>
+  Buffer.concat([
     each(1, nodes, (field, n) => bytes(field, node(n))),
     text(2, 'g'),
     ...Object.entries(initializers).map(([name, t]) => bytes(5, tensor(name, t))),
-    ...Object.entries(inputs).map(([name, [data, dims]]) => bytes(11, valueInfo(name, TYPES[data.constructor.name][0], dims))),
-    bytes(12, valueInfo('Y', 1, output)),
+    ...Object.entries(inputs).map(([name, t]) => bytes(11, value(name, t))),
+    ...Object.entries(outputs).map(([name, t]) => bytes(12, value(name, t))),
   ]);
-  const opset = (domain, version) => bytes(8, Buffer.concat([text(1, domain), int(2, version)]));
-  const domains = new Set(['com.microsoft', ...nodes.flatMap((n) => n.domain || [])]);
-  return Buffer.concat([int(1, 10), opset('', 21), ...[...domains].map((d) => opset(d, 1)), bytes(7, graph)]);
+
+// A model with float output Y of shape `output`, or with `outputs`, which maps names to [type, shape]. `inputs` and
+// `initializers` map names to tensors. An input may be [type, shape] instead: nothing is fed to it, as in a subgraph, or
+// for an initializer that is also listed as an input. `opsets` maps domains to versions: 21 for '' and 1 for
+// com.microsoft and for the domains the main graph's nodes use, unless given.
+export function model({ irVersion = 10, opsets, ...main }) {
+  const domains = ['com.microsoft', ...main.nodes.flatMap((n) => n.domain || [])];
+  const versions = { '': 21, ...Object.fromEntries(domains.map((d) => [d, 1])), ...opsets };
+  const opset = ([domain, version]) => bytes(8, Buffer.concat([text(1, domain), int(2, version)]));
+  return Buffer.concat([int(1, irVersion), ...Object.entries(versions).map(opset), bytes(7, graph(main))]);
 }
 
 // A fixed stream (xorshift32), so the data is the same on every machine.
@@ -106,18 +152,31 @@ export function widenTable(halves) {
 }
 
 // A set's vectors in `dir`: per vector, the model the engine runs and the one stock runs (the same one unless
-// `reference` is given), their input files, and vectors.json, which tools/exact.mjs reads.
+// `reference` is given), their input files, and vectors.json, which tools/exact.mjs reads. A graph's `runs` are the
+// inputs of later runs in the same session. External initializers must be in the main graph.
 export function vectors(dir) {
   mkdirSync(dir, { recursive: true });
   const list = [];
-  const save = (base, graph) => {
-    writeFileSync(join(dir, `${base}.onnx`), model(graph));
-    const inputs = Object.entries(graph.inputs).map(([name, [data, dims]]) => {
-      const file = `${base}.${name}.bin`;
-      writeFileSync(join(dir, file), raw(data));
-      return [name, { type: TYPES[data.constructor.name][1], dims, file }];
-    });
-    return { model: `${base}.onnx`, inputs: Object.fromEntries(inputs) };
+  const save = (base, { runs, ...graph }) => {
+    const write = (file, data) => {
+      writeFileSync(join(dir, file), data);
+      return file;
+    };
+    const feeds = (inputs, prefix) =>
+      Object.fromEntries(
+        Object.entries(inputs)
+          .filter(([, t]) => !declared(t))
+          .map(([name, t]) => [name, { type: typeOf(t), dims: t[1], file: write(`${prefix}.${name}.bin`, raw(t[0])) }]),
+      );
+    const externalData = Object.entries(graph.initializers ?? {})
+      .filter(([, t]) => t[2]?.store === 'external')
+      .map(([name, [data]]) => ({ path: `${name}.data`, file: write(`${base}.${name}.data`, raw(data)) }));
+    return {
+      model: write(`${base}.onnx`, model(graph)),
+      inputs: feeds(graph.inputs, base),
+      ...(runs && { runs: runs.map((inputs, i) => feeds(inputs, `${base}.${i + 1}`)) }),
+      ...(externalData.length && { externalData }),
+    };
   };
   return {
     add(name, { engine, reference, ...rest }) {
