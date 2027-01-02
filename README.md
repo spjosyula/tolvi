@@ -72,14 +72,32 @@ Published 8-bit decoders, with no conversion. Time of one decoder step for a lat
 
 | Model | File | 1 thread | 4 threads |
 |---|---|---|---|
-| `onnx-community/whisper-base` | `decoder_model_merged_quantized.onnx` | 0.698 (0.695 to 0.702) | 0.526 (0.519 to 0.531) |
+| `onnx-community/whisper-tiny.en` | `decoder_model_merged_quantized.onnx` | 0.599 (0.596 to 0.606) | 0.441 (0.432 to 0.450) |
+| `onnx-community/whisper-base` | same | 0.698 (0.695 to 0.702) | 0.526 (0.519 to 0.531) |
+| `onnx-community/whisper-small` | same | 0.827 (0.823 to 0.834) | 0.671 (0.670 to 0.677) |
+| `onnx-community/whisper-large-v3-turbo` | same | 0.678 (0.672 to 0.681) | 0.452 (0.450 to 0.453) |
+| `onnx-community/moonshine-base-ONNX` | same | 0.696 (0.688 to 0.699) | 0.582 (0.577 to 0.587) |
 | `HuggingFaceTB/SmolLM2-135M-Instruct` | `model_quantized.onnx` | 0.718 (0.712 to 0.727) | 0.526 (0.523 to 0.529) |
+| `HuggingFaceTB/SmolLM2-360M-Instruct` | same | 0.800 (0.786 to 0.805) | 0.592 (0.589 to 0.598) |
+| `onnx-community/Qwen2.5-0.5B-Instruct` | same | 0.693 (0.686 to 0.698) | 0.429 (0.428 to 0.443) |
+| `onnx-community/Qwen3-0.6B-ONNX` | same | 0.751 (0.743 to 0.756) | 0.463 (0.457 to 0.466) |
 
-Median of 16 or 17 rounds with its sign-test interval, `onnxruntime-web` alone, Chrome 159 on the same laptop. The decoder step only, on a made-up encoder output: not a whole transcription. Rounds in which the laptop ran below its full speed were left out.
+Median of 9 to 17 rounds with its sign-test interval, `onnxruntime-web` alone, Chrome 159 on the same laptop. The decoder step only, with a short context and a made-up encoder output. Rounds in which the laptop ran below its full speed were left out.
 
-- Starting a session took 1.05 to 1.07 of npm's time. Start plus the first step took 0.96 to 1.02.
-- Whisper base and tiny.en hold more memory right after session start (base, one reading at 1 thread: 269 MiB against 224) and less after the first token (269 against 325).
-- Nothing on these two models was slower. Of seven small made-up layers, one (768 to 320, 8 rows, 4 threads) read 1.06 (0.97 to 1.10) of npm's time.
+A whole Whisper transcription through transformers.js 4.4, 8-bit encoder and decoder, same text out. Time of one call, against npm's files.
+
+| Model | 1 thread, 6 s clip | 1 thread, 29 s clip | 4 threads, 6 s clip | 4 threads, 29 s clip |
+|---|---|---|---|---|
+| `onnx-community/whisper-tiny.en` | 0.895 (0.885 to 0.901) | 0.765 (0.761 to 0.774) | 0.763 (0.757 to 0.775) | 0.592 (0.583 to 0.605) |
+| `onnx-community/whisper-base` | 0.940 (0.937 to 0.952) | 0.865 (0.862 to 0.876) | 0.839 (0.800 to 0.884) | 0.677 (0.658 to 0.706) |
+| `onnx-community/whisper-small` | 0.976 (0.968 to 0.978) | 0.932 (0.926 to 0.934) | 0.954 (0.866 to 0.985) | 0.837 (0.735 to 0.868) |
+
+Median of 7 to 16 rounds, two LibriSpeech clips (CC BY 4.0), greedy, no timestamps, on the main thread. The encoder runs stock code, so the gain grows with the length of the text.
+
+- Starting a session took 1.01 to 1.08 of npm's time. Start plus the first step took 0.88 to 1.02.
+- At 1 thread, after the first tokens, the heap was smaller on six of the nine models (Qwen3: 1743 MiB against 2102), larger on the two SmolLM2 models (360M: 941 against 851) and the same on large-v3-turbo.
+- Nothing on these models was slower. Of seven small made-up layers, one (768 to 320, 8 rows, 4 threads) read 1.06 (0.97 to 1.10) of npm's time.
+- All of this is one laptop and one browser. Other processors and browsers are not measured yet.
 
 ## What changes
 
